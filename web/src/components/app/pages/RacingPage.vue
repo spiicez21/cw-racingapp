@@ -72,15 +72,15 @@
       />
     </TabsContent>
 
-    <TabsContent value="map" v-if="tab === 'map'" >
+    <TabsContent value="map" v-else-if="tab === 'map'" >
       <RacingMapTab />
     </TabsContent>
 
-    <TabsContent value="bounties" v-if="tab === 'bounties'" >
+    <TabsContent value="bounties" v-else-if="tab === 'bounties'" >
       <BountiesTab />
     </TabsContent>
 
-    <TabsContent value="setup" v-if="tab === 'setup'" >
+    <TabsContent value="setup" v-else-if="tab === 'setup'" >
       <div class="subheader flex items-center gap-2">
         <h3 class="header-text">{{ translate('pick_track') }}</h3>
         <Label for="show-curated">

@@ -7,16 +7,16 @@ const currentRacerAuth = "master";
 const currentRacerName = "CoffeeRacer";
 /* eslint-disable no-loss-of-precision */
 export const testState = {
-  appIsOpen: true,
-  hudIsOpen: false,
+  appIsOpen: false,
+  hudIsOpen: true,
   currentPage: "dashboard",
   currentTab: {
-    racing : 'current',
+    racing: 'current',
     results: 'results'
   },
   showOnlyCurated: true,
   activeRace: {},
-  activeHudData: {},
+  activeHudData: { InRace: true },
   countdown: -1,
   buttons: {},
   creatorData: {},
@@ -25,7 +25,7 @@ export const testState = {
     opponentId: 'PX6944',
   },
 
-  baseData: { 
+  baseData: {
     data: {
       currentCrewName: currentCrewName,
       allowBuyingCrypto: true,
@@ -35,7 +35,7 @@ export const testState = {
       anyoneCanCreate: true,
       showH2H: true,
       dashboardSettings: {
-        enabled: true, 
+        enabled: true,
         defaultDaysBack: 200,
         defaultTopRacers: 5,
       },
@@ -247,8 +247,8 @@ export const testState = {
         },
       ],
       currentVehicle: {
-          class: "A",
-          model: "Ariant"
+        class: "A",
+        model: "Ariant"
       },
       hudSettings: {
         location: "split",
@@ -6757,7 +6757,7 @@ export const fakeRaces: Race[] = [
     Reversed: true,
     FirstPerson: true,
     ParticipationAmount: 0,
-    ParticipationCurrency:  "cash",
+    ParticipationCurrency: "cash",
     MaxClass: "A",
     RaceData: {
       Started: false,
@@ -7238,283 +7238,283 @@ export const mockCrewResults = mockRandomCrewResults;
 export const mockRacersResults = mockRandomRacersResults
 
 export const mockTrimmedTracks: Track[] = [
-    {
-        "Racers": [],
-        "Metadata": {},
-        "CreatorName": "Coffee",
-        "RaceName": "Oil Fields",
-        "NumStarted": 1,
-        "Started": false,
-        "TrackId": "CW-4925",
-        "Distance": 4030,
-        "Access": {},
-        "Curated": 1,
-        "Creator": "CITIZENID",
-        "Waiting": false,
-        "LastLeaderboard": [],
-        "Checkpoints": []
+  {
+    "Racers": [],
+    "Metadata": {},
+    "CreatorName": "Coffee",
+    "RaceName": "Oil Fields",
+    "NumStarted": 1,
+    "Started": false,
+    "TrackId": "CW-4925",
+    "Distance": 4030,
+    "Access": {},
+    "Curated": 1,
+    "Creator": "CITIZENID",
+    "Waiting": false,
+    "LastLeaderboard": [],
+    "Checkpoints": []
+  },
+  {
+    "Racers": [],
+    "Metadata": {},
+    "CreatorName": "ciphertv",
+    "RaceName": "Southside Sprint",
+    "NumStarted": 0,
+    "Started": false,
+    "TrackId": "CW-3610",
+    "Distance": 2582,
+    "Access": {},
+    "Curated": 1,
+    "Creator": "CITIZENID",
+    "Waiting": false,
+    "LastLeaderboard": [],
+    "Checkpoints": []
+  },
+  {
+    "Racers": [],
+    "Metadata": {},
+    "CreatorName": "Coffee",
+    "RaceName": "Cop Blocked",
+    "NumStarted": 0,
+    "Started": false,
+    "TrackId": "CW-3232",
+    "Distance": 2578,
+    "Access": {},
+    "Curated": 1,
+    "Creator": "CITIZENID",
+    "Waiting": false,
+    "LastLeaderboard": [],
+    "Checkpoints": []
+  },
+  {
+    "Racers": [],
+    "Metadata": {},
+    "CreatorName": "Tailshake",
+    "RaceName": "Devils Touge",
+    "NumStarted": 0,
+    "Started": false,
+    "TrackId": "CW-7664",
+    "Distance": 9148,
+    "Access": {},
+    "Curated": 1,
+    "Creator": "CITIZENID",
+    "Waiting": false,
+    "LastLeaderboard": [],
+    "Checkpoints": []
+  },
+  {
+    "Racers": [],
+    "Metadata": {},
+    "CreatorName": "ilmicioletale",
+    "RaceName": "Zancudo Sprint",
+    "NumStarted": 0,
+    "Started": false,
+    "TrackId": "CW-4267",
+    "Distance": 4896,
+    "Access": {},
+    "Curated": 1,
+    "Creator": "CITIZENID",
+    "Waiting": false,
+    "LastLeaderboard": [],
+    "Checkpoints": []
+  },
+  {
+    "Racers": [],
+    "Metadata": {},
+    "CreatorName": "xdDevion",
+    "RaceName": "High-Hill Hijinks",
+    "NumStarted": 0,
+    "Started": false,
+    "TrackId": "CW-9628",
+    "Distance": 6049,
+    "Access": {},
+    "Curated": 1,
+    "Creator": "CITIZENID",
+    "Waiting": false,
+    "LastLeaderboard": [],
+    "Checkpoints": []
+  },
+  {
+    "Racers": [],
+    "Metadata": {},
+    "CreatorName": "CoffeeGod",
+    "RaceName": "Airport Tiny loop",
+    "NumStarted": 0,
+    "Started": false,
+    "TrackId": "LR-9238",
+    "Distance": 96,
+    "Access": {},
+    "Curated": 0,
+    "Creator": "PX6944",
+    "Waiting": false,
+    "LastLeaderboard": [],
+    "Checkpoints": []
+  },
+  {
+    "Racers": [],
+    "Metadata": {
+      "raceType": "circuit_only"
     },
-    {
-        "Racers": [],
-        "Metadata": {},
-        "CreatorName": "ciphertv",
-        "RaceName": "Southside Sprint",
-        "NumStarted": 0,
-        "Started": false,
-        "TrackId": "CW-3610",
-        "Distance": 2582,
-        "Access": {},
-        "Curated": 1,
-        "Creator": "CITIZENID",
-        "Waiting": false,
-        "LastLeaderboard": [],
-        "Checkpoints": []
-    },
-    {
-        "Racers": [],
-        "Metadata": {},
-        "CreatorName": "Coffee",
-        "RaceName": "Cop Blocked",
-        "NumStarted": 0,
-        "Started": false,
-        "TrackId": "CW-3232",
-        "Distance": 2578,
-        "Access": {},
-        "Curated": 1,
-        "Creator": "CITIZENID",
-        "Waiting": false,
-        "LastLeaderboard": [],
-        "Checkpoints": []
-    },
-    {
-        "Racers": [],
-        "Metadata": {},
-        "CreatorName": "Tailshake",
-        "RaceName": "Devils Touge",
-        "NumStarted": 0,
-        "Started": false,
-        "TrackId": "CW-7664",
-        "Distance": 9148,
-        "Access": {},
-        "Curated": 1,
-        "Creator": "CITIZENID",
-        "Waiting": false,
-        "LastLeaderboard": [],
-        "Checkpoints": []
-    },
-    {
-        "Racers": [],
-        "Metadata": {},
-        "CreatorName": "ilmicioletale",
-        "RaceName": "Zancudo Sprint",
-        "NumStarted": 0,
-        "Started": false,
-        "TrackId": "CW-4267",
-        "Distance": 4896,
-        "Access": {},
-        "Curated": 1,
-        "Creator": "CITIZENID",
-        "Waiting": false,
-        "LastLeaderboard": [],
-        "Checkpoints": []
-    },
-    {
-        "Racers": [],
-        "Metadata": {},
-        "CreatorName": "xdDevion",
-        "RaceName": "High-Hill Hijinks",
-        "NumStarted": 0,
-        "Started": false,
-        "TrackId": "CW-9628",
-        "Distance": 6049,
-        "Access": {},
-        "Curated": 1,
-        "Creator": "CITIZENID",
-        "Waiting": false,
-        "LastLeaderboard": [],
-        "Checkpoints": []
-    },
-    {
-        "Racers": [],
-        "Metadata": {},
-        "CreatorName": "CoffeeGod",
-        "RaceName": "Airport Tiny loop",
-        "NumStarted": 0,
-        "Started": false,
-        "TrackId": "LR-9238",
-        "Distance": 96,
-        "Access": {},
-        "Curated": 0,
-        "Creator": "PX6944",
-        "Waiting": false,
-        "LastLeaderboard": [],
-        "Checkpoints": []
-    },
-    {
-        "Racers": [],
-        "Metadata": {
-            "raceType": "circuit_only"
-        },
-        "CreatorName": "CoffeeGod",
-        "RaceName": "Airport Test Track",
-        "NumStarted": 0,
-        "Started": false,
-        "TrackId": "LR-4907",
-        "Distance": 1974,
-        "Access": {},
-        "Curated": 1,
-        "Creator": "2",
-        "Waiting": false,
-        "LastLeaderboard": [],
-        "Checkpoints": []
-    },
-    {
-        "Racers": [],
-        "Metadata": {},
-        "CreatorName": "NoSwear",
-        "RaceName": "HSPU",
-        "NumStarted": 0,
-        "Started": false,
-        "TrackId": "CW-9030",
-        "Distance": 3959,
-        "Access": {},
-        "Curated": 1,
-        "Creator": "CITIZENID",
-        "Waiting": false,
-        "LastLeaderboard": [],
-        "Checkpoints": []
-    },
-    {
-        "Racers": [],
-        "Metadata": {},
-        "CreatorName": "ilmicioletale",
-        "RaceName": "Zancudo Petrol Station",
-        "NumStarted": 0,
-        "Started": false,
-        "TrackId": "CW-8087",
-        "Distance": 4933,
-        "Access": {},
-        "Curated": 1,
-        "Creator": "CITIZENID",
-        "Waiting": false,
-        "LastLeaderboard": [],
-        "Checkpoints": []
-    },
-    {
-        "Racers": [],
-        "Metadata": {},
-        "CreatorName": "Coffee",
-        "RaceName": "Elysian",
-        "NumStarted": 0,
-        "Started": false,
-        "TrackId": "CW-7666",
-        "Distance": 1045,
-        "Access": {},
-        "Curated": 1,
-        "Creator": "CITIZENID",
-        "Waiting": false,
-        "LastLeaderboard": [],
-        "Checkpoints": []
-    }
+    "CreatorName": "CoffeeGod",
+    "RaceName": "Airport Test Track",
+    "NumStarted": 0,
+    "Started": false,
+    "TrackId": "LR-4907",
+    "Distance": 1974,
+    "Access": {},
+    "Curated": 1,
+    "Creator": "2",
+    "Waiting": false,
+    "LastLeaderboard": [],
+    "Checkpoints": []
+  },
+  {
+    "Racers": [],
+    "Metadata": {},
+    "CreatorName": "NoSwear",
+    "RaceName": "HSPU",
+    "NumStarted": 0,
+    "Started": false,
+    "TrackId": "CW-9030",
+    "Distance": 3959,
+    "Access": {},
+    "Curated": 1,
+    "Creator": "CITIZENID",
+    "Waiting": false,
+    "LastLeaderboard": [],
+    "Checkpoints": []
+  },
+  {
+    "Racers": [],
+    "Metadata": {},
+    "CreatorName": "ilmicioletale",
+    "RaceName": "Zancudo Petrol Station",
+    "NumStarted": 0,
+    "Started": false,
+    "TrackId": "CW-8087",
+    "Distance": 4933,
+    "Access": {},
+    "Curated": 1,
+    "Creator": "CITIZENID",
+    "Waiting": false,
+    "LastLeaderboard": [],
+    "Checkpoints": []
+  },
+  {
+    "Racers": [],
+    "Metadata": {},
+    "CreatorName": "Coffee",
+    "RaceName": "Elysian",
+    "NumStarted": 0,
+    "Started": false,
+    "TrackId": "CW-7666",
+    "Distance": 1045,
+    "Access": {},
+    "Curated": 1,
+    "Creator": "CITIZENID",
+    "Waiting": false,
+    "LastLeaderboard": [],
+    "Checkpoints": []
+  }
 ]
 
 export const activeRaceMock: ActiveRace = {
-      currentCheckpoint: 29,
-      totalCheckpoints: 100,
-      totalLaps: 5,
-      currentLap: 1,
-      raceStarted: true,
-      raceName: 'Mock Race',
-      time: 12400,
-      totalTime: 0,
-      bestLap: 0,
-      position: 1,
-      totalRacers: 2,
-      ghosted: true,
-      positions: [
+  currentCheckpoint: 29,
+  totalCheckpoints: 100,
+  totalLaps: 5,
+  currentLap: 1,
+  raceStarted: true,
+  raceName: 'Mock Race',
+  time: 12400,
+  totalTime: 0,
+  bestLap: 0,
+  position: 1,
+  totalRacers: 2,
+  ghosted: true,
+  positions: [
+    {
+      Checkpoint: 2,
+      RacerSource: 1,
+      RacerName: "Mock Racer",
+      PlayerVehicleEntity: 0,
+      Lap: 1,
+      Placement: 1,
+      Finished: true,
+      CheckpointTimes: [
         {
-          Checkpoint: 2,
-          RacerSource: 1,
-          RacerName: "Mock Racer",
-          PlayerVehicleEntity: 0,
-          Lap: 1,
-          Placement: 1,
-          Finished: true,
-          CheckpointTimes: [
-            {
-              lap: 1,
-              checkpoint: 1,
-              time: 10400,
-            },
-            {
-              lap: 1,
-              checkpoint: 2,
-              time: 12400,
-            },
-          ],
+          lap: 1,
+          checkpoint: 1,
+          time: 10400,
         },
         {
-          Checkpoint: 1,
-          RacerSource: 1,
-          RacerName: "Someone else",
-          PlayerVehicleEntity: 0,
-          Lap: 1,
-          Placement: 2,
-          Finished: true,
-          CheckpointTimes: [
-            {
-                lap: 1,
-                checkpoint: 1,
-                time: 19400,
-            }
-          ]
-        },
-        {
-          Checkpoint: 1,
-          RacerSource: 1,
-          RacerName: "Someone else 2",
-          PlayerVehicleEntity: 0,
-          Lap: 1,
-          Placement: 4,
-          Finished: false,
-          CheckpointTimes: [
-            {
-                lap: 1,
-                checkpoint: 1,
-                time: 39400,
-            }
-          ]
-        },
-        {
-          Checkpoint: 2,
-          RacerSource: 1,
-          RacerName: "Someone else 3",
-          PlayerVehicleEntity: 0,
-          Lap: 1,
-          Placement: 3,
-          Finished: false,
-          CheckpointTimes: [
-            {
-                lap: 1,
-                checkpoint: 1,
-                time: 19400,
-            },
-            {
-                lap: 1,
-                checkpoint: 2,
-                time: 29400,
-            }
-          ]
+          lap: 1,
+          checkpoint: 2,
+          time: 12400,
         },
       ],
-  }
+    },
+    {
+      Checkpoint: 1,
+      RacerSource: 1,
+      RacerName: "Someone else",
+      PlayerVehicleEntity: 0,
+      Lap: 1,
+      Placement: 2,
+      Finished: true,
+      CheckpointTimes: [
+        {
+          lap: 1,
+          checkpoint: 1,
+          time: 19400,
+        }
+      ]
+    },
+    {
+      Checkpoint: 1,
+      RacerSource: 1,
+      RacerName: "Someone else 2",
+      PlayerVehicleEntity: 0,
+      Lap: 1,
+      Placement: 4,
+      Finished: false,
+      CheckpointTimes: [
+        {
+          lap: 1,
+          checkpoint: 1,
+          time: 39400,
+        }
+      ]
+    },
+    {
+      Checkpoint: 2,
+      RacerSource: 1,
+      RacerName: "Someone else 3",
+      PlayerVehicleEntity: 0,
+      Lap: 1,
+      Placement: 3,
+      Finished: false,
+      CheckpointTimes: [
+        {
+          lap: 1,
+          checkpoint: 1,
+          time: 19400,
+        },
+        {
+          lap: 1,
+          checkpoint: 2,
+          time: 29400,
+        }
+      ]
+    },
+  ],
+}
 
 export const driftInfoMocked: DriftInfo = {
-    latestDriftScore: 869,
-    score: 2000,
-    multiplier: 10,
-    isDrifting: true,
-    driftAngle: 69,
-    scoringIsPaused: false,
-    multiplierPercent: 50,
+  latestDriftScore: 869,
+  score: 2000,
+  multiplier: 10,
+  isDrifting: true,
+  driftAngle: 69,
+  scoringIsPaused: false,
+  multiplierPercent: 50,
 }
