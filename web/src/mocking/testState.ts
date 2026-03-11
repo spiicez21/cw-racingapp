@@ -7,8 +7,8 @@ const currentRacerAuth = "master";
 const currentRacerName = "CoffeeRacer";
 /* eslint-disable no-loss-of-precision */
 export const testState = {
-  appIsOpen: false,
-  hudIsOpen: true,
+  appIsOpen: true,
+  hudIsOpen: false,
   currentPage: "dashboard",
   currentTab: {
     racing: 'current',
