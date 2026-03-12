@@ -177,6 +177,8 @@ export type ActiveRace = {
   positions: ActiveRacer[];
   totalRacers: number;
   ghosted: boolean;
+  sectorTimes: number[];
+  currentSector: number;
 };
 
 export type RacerName = {

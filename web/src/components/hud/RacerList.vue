@@ -1,37 +1,52 @@
 <template>
   <div class="racers-holder">
-    <!-- Show top 3 racers -->
+    <!-- Racers -->
     <div
-      class="racer-box"
+      class="racer-row"
       v-for="(racer, index) in displayRacers"
       :class="{ 'is-player': index === globalStore.activeRace.position - 1 }"
       :key="racer.RacerSource"
     >
-      <div class="racer-content">
-        <div class="racer-position">{{ index + 1 }}</div>
-        <div class="racer-name">{{ racer.RacerName }}</div>
+      <div class="racer-pos">{{ index + 1 }}</div>
+      <div class="racer-name" :class="{ 'player-name': index === globalStore.activeRace.position - 1 }">
+        {{ racer.RacerName }}
       </div>
       <div class="racer-status">
         <span v-if="index === 0 && racer.Finished">{{ translate('winner') }}</span>
         <span v-else-if="racer.Finished">{{ translate('finished') }}</span>
-        <span v-else-if="index !== globalStore.activeRace.position-1">{{ getTimeDifference(racers[globalStore.activeRace.position - 1], racer) }}</span>
+        <span v-else-if="index !== globalStore.activeRace.position - 1">
+          {{ getTimeDifference(racers[globalStore.activeRace.position - 1], racer) }}
+        </span>
       </div>
     </div>
 
-    <!-- Separator and player card when player is below podium (position > 3) -->
+    <!-- Separator + player row when below podium -->
     <template v-if="isPlayerBelowPodium && playerRacer">
       <div class="separator"></div>
-      <div class="racer-box is-player" :key="'player-' + playerRacer.RacerSource">
-        <div class="racer-content">
-          <div class="racer-position">{{ globalStore.activeRace.position }}</div>
-          <div class="racer-name">{{ playerRacer.RacerName }}</div>
-        </div>
+      <div class="racer-row is-player" :key="'player-' + playerRacer.RacerSource">
+        <div class="racer-pos">{{ globalStore.activeRace.position }}</div>
+        <div class="racer-name player-name">{{ playerRacer.RacerName }}</div>
         <div class="racer-status">
           <span v-if="playerRacer.Finished">{{ translate('finished') }}</span>
           <span v-else>{{ getTimeDifference(racers[0], playerRacer) }}</span>
         </div>
       </div>
     </template>
+
+    <!-- Sector Time Panel -->
+    <div class="sector-panel">
+      <div class="sector-title">SECTOR TIME</div>
+      <div class="sector-times">
+        <div
+          class="sector-item"
+          v-for="(time, i) in sectors"
+          :key="i"
+        >
+          <span class="sector-value">{{ msToSector(time) }}</span>
+          <div class="sector-bar" :class="getSectorClass(i)"></div>
+        </div>
+      </div>
+    </div>
   </div>
 </template>
 
@@ -40,7 +55,6 @@ import { useGlobalStore } from "@/store/global";
 import { ActiveRacer } from "../../store/types";
 import { computed } from "vue";
 import { translate } from "@/helpers/translate";
-import { CheckIcon } from "lucide-vue-next";
 
 const props = defineProps<{
   racers: ActiveRacer[];
@@ -48,20 +62,13 @@ const props = defineProps<{
 
 const globalStore = useGlobalStore();
 
-const isPlayerBelowPodium = computed(() => {
-  return globalStore.activeRace.position > 3;
-});
+const isPlayerBelowPodium = computed(() => globalStore.activeRace.position > 3);
 
 const displayRacers = computed(() => {
   if (isPlayerBelowPodium.value) {
-    // Show only top 3 when player is below podium
     return props.racers?.slice(0, 3) || [];
   }
-  // Show normal list when player is in top 3
-  return props.racers?.slice(
-    0,
-    globalStore.baseData?.data?.hudSettings?.maxPositions || 10
-  ) || [];
+  return props.racers?.slice(0, globalStore.baseData?.data?.hudSettings?.maxPositions || 10) || [];
 });
 
 const playerRacer = computed(() => {
@@ -69,53 +76,39 @@ const playerRacer = computed(() => {
   return props.racers?.[globalStore.activeRace.position - 1];
 });
 
-const shortenedRacers = computed(() =>
-  props.racers?.slice(
-    0,
-    globalStore.baseData?.data?.hudSettings?.maxPositions || 10
-  )
-);
+const sectors = computed(() => globalStore.activeRace.sectorTimes || [0, 0, 0]);
+
+const getSectorClass = (index: number) => {
+  const current = (globalStore.activeRace.currentSector ?? 1) - 1;
+  if (index < current) return 'done';
+  if (index === current) return 'active';
+  return 'pending';
+};
+
+const msToSector = (ms: number): string => {
+  if (!ms) return '00:00.000';
+  const minutes = Math.floor(ms / 60000);
+  const seconds = Math.floor((ms % 60000) / 1000);
+  const millis = ms % 1000;
+  return `${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}.${String(millis).padStart(3, '0')}`;
+};
 
 const formatTimeDifference = (timeDiffMs: number): string => {
-  if (timeDiffMs === 0) {
-    return "0.000";
-  }
-
+  if (timeDiffMs === 0) return '0.000';
   const isAhead = timeDiffMs > 0;
-  const absoluteDiffSeconds = Math.abs(timeDiffMs) / 1000;
-
-  // Format to 3 decimal places
-  const formattedTime = absoluteDiffSeconds.toFixed(3);
-
-  return isAhead ? `+${formattedTime}` : `-${formattedTime}`;
+  const abs = Math.abs(timeDiffMs) / 1000;
+  return isAhead ? `+${abs.toFixed(3)}s` : `-${abs.toFixed(3)}s`;
 };
 
 const getTimeDifference = (racer1: ActiveRacer, racer2: ActiveRacer) => {
-  const racer1Checkpoints = racer1.CheckpointTimes.length;
-  const racer2Checkpoints = racer2.CheckpointTimes.length;
-
-  if (racer1Checkpoints === 0 || racer2Checkpoints === 0) {
-    return ''; // Not enough data to compare
-  }
-
-  const lastCommonCheckpoint = Math.min(racer1Checkpoints, racer2Checkpoints) - 1;
-  const racer1Time = racer1.CheckpointTimes[lastCommonCheckpoint].time;
-  const racer2Time = racer2.CheckpointTimes[lastCommonCheckpoint].time;
-
-  const timeDifference = formatTimeDifference(racer2Time - racer1Time);
-
-  return timeDifference;
+  const c1 = racer1?.CheckpointTimes?.length;
+  const c2 = racer2?.CheckpointTimes?.length;
+  if (!c1 || !c2) return '';
+  const last = Math.min(c1, c2) - 1;
+  return formatTimeDifference(racer2.CheckpointTimes[last].time - racer1.CheckpointTimes[last].time);
 };
-
-const getBoxStyle = (index: number) => {
-  const isPrimary = index === globalStore.activeRace.position - 1;
-  return {
-    background: isPrimary ? 'var(--primary)' : 'var(--secondary)',
-    color: isPrimary ? 'var(--primary-foreground)' : 'var(--secondary-foreground)',
-  };
-}
-
 </script>
+
 <style scoped>
 .racers-holder {
   position: absolute;
@@ -129,73 +122,121 @@ const getBoxStyle = (index: number) => {
   pointer-events: none;
 }
 
-.racer-box {
+.racer-row {
   display: flex;
   align-items: stretch;
-  background-color: transparent;
-  color: #fff;
-  min-width: 350px;
+  min-width: 340px;
   gap: 2px;
-  border-radius: 3px;
 }
 
-.racer-box.is-player .racer-content {
-  background: linear-gradient(90deg, rgba(38, 38, 38, 0.9) 0%, rgba(128, 0, 128, 0.9) 100%);
-}
-
-.racer-content {
-  display: flex;
-  align-items: center;
-  background-color: rgba(38, 38, 38, 0.9);
-  flex: 1;
-  gap: 2px;
-  border-radius: 3px;
-  border: 1px solid rgba(0, 0, 0, 0.5);
-}
-
-.racer-position {
+.racer-pos {
   display: flex;
   align-items: center;
   justify-content: center;
-  background-color: rgba(0, 0, 0, 0.3);
+  background-color: rgba(20, 20, 20, 0.92);
   color: #fff;
-  font-size: 0.9em;
-  font-weight: 200;
-  min-width: 32px;
-  min-height: 30px;
-  border-radius: 0px 0px 3px 3px;
+  font-size: 0.85em;
+  font-weight: 300;
+  min-width: 30px;
+  min-height: 28px;
   flex-shrink: 0;
+  border-radius: 2px;
 }
 
 .racer-name {
   flex: 1;
-  padding: 0 12px;
-  font-size: 0.85em;
-  font-weight: 200;
+  display: flex;
+  align-items: center;
+  padding: 0 10px;
+  background-color: rgba(20, 20, 20, 0.92);
+  color: #fff;
+  font-size: 0.82em;
+  font-weight: 300;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+  border-radius: 2px;
+}
+
+.racer-row.is-player .racer-name {
+  background: linear-gradient(90deg, rgba(20, 20, 20, 0.92) 0%, rgba(100, 0, 100, 0.92) 100%);
 }
 
 .racer-status {
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 5px 12px;
-  font-size: 0.8em;
-  font-weight: 200;
+  background-color: rgba(20, 20, 20, 0.92);
+  color: #fff;
+  font-size: 0.78em;
+  font-weight: 300;
   min-width: 80px;
+  padding: 0 8px;
   text-align: center;
-  background-color: rgba(38, 38, 38, 0.9);
-  border-radius: 3px;
   flex-shrink: 0;
-  border: 1px solid rgba(0, 0, 0, 0.5);
+  border-radius: 2px;
 }
 
 .separator {
   width: 100%;
   height: 2px;
-  background-color: rgba(0, 0, 0, 1);
-  margin: 6px 0;
+  background-color: rgba(0, 0, 0, 0.8);
+  margin: 4px 0;
+}
+
+/* Sector Time Panel */
+.sector-panel {
+  margin-top: 4px;
+  background-color: rgba(20, 20, 20, 0.92);
+  border-radius: 2px;
+  overflow: hidden;
+}
+
+.sector-title {
+  text-align: center;
+  font-size: 0.7em;
+  font-weight: 500;
+  letter-spacing: 2px;
+  color: #ccc;
+  padding: 4px 0 2px;
+  border-bottom: 1px solid rgba(255,255,255,0.06);
+}
+
+.sector-times {
+  display: flex;
+  justify-content: stretch;
+}
+
+.sector-item {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 4px 2px 0;
+}
+
+.sector-value {
+  font-size: 0.72em;
+  font-weight: 300;
+  color: #fff;
+  letter-spacing: 0.5px;
+  padding-bottom: 3px;
+}
+
+.sector-bar {
+  width: 100%;
+  height: 3px;
+}
+
+.sector-bar.done {
+  background-color: #22c55e;
+}
+
+.sector-bar.active {
+  background-color: #f59e0b;
+}
+
+.sector-bar.pending {
+  background-color: #ef4444;
 }
 </style>

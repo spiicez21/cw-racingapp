@@ -65,6 +65,8 @@ local function updateRaceUi()
             positions = CurrentRaceData.Positions,
             totalRacers = CurrentRaceData.TotalRacers,
             ghosted = CurrentRaceData.Ghosted,
+            sectorTimes = CurrentRaceData.SectorTimes or {0, 0, 0},
+            currentSector = CurrentRaceData.CurrentSector or 1,
         },
         racedata = RaceData,
         active = true
@@ -1234,6 +1236,27 @@ local function markWithDrawTextWaypoint()
     end
 end
 
+local function checkAndUpdateSector()
+    local total = #CurrentRaceData.Checkpoints
+    local current = CurrentRaceData.CurrentCheckpoint
+    local s1End = math.ceil(total / 3)
+    local s2End = math.ceil(total * 2 / 3)
+
+    if current == s1End and CurrentRaceData.CurrentSector == 1 then
+        CurrentRaceData.SectorTimes[1] = GetTimeDifference(GetGameTimer(), CurrentRaceData.SectorStartTime)
+        CurrentRaceData.SectorStartTime = GetGameTimer()
+        CurrentRaceData.CurrentSector = 2
+    elseif current == s2End and CurrentRaceData.CurrentSector == 2 then
+        CurrentRaceData.SectorTimes[2] = GetTimeDifference(GetGameTimer(), CurrentRaceData.SectorStartTime)
+        CurrentRaceData.SectorStartTime = GetGameTimer()
+        CurrentRaceData.CurrentSector = 3
+    elseif current >= total and CurrentRaceData.CurrentSector == 3 then
+        CurrentRaceData.SectorTimes[3] = GetTimeDifference(GetGameTimer(), CurrentRaceData.SectorStartTime)
+        CurrentRaceData.SectorStartTime = GetGameTimer()
+        CurrentRaceData.CurrentSector = 1
+    end
+end
+
 local function sendRacerUpdate(finished)
     if not CurrentRaceData or not CurrentRaceData.RaceId then return end
     local evt = CurrentRaceData.Drift and 'cw-racingapp:server:updateRacerDataDrift' or 'cw-racingapp:server:updateRacerData'
@@ -1265,6 +1288,7 @@ local function initRacingHudThread()
                     if CurrentRaceData.TotalLaps == 0 then                                               -- Sprint
                         if CurrentRaceData.CurrentCheckpoint + 1 < #CurrentRaceData.Checkpoints then     -- passed checkpoint
                             CurrentRaceData.CurrentCheckpoint = CurrentRaceData.CurrentCheckpoint + 1
+                            checkAndUpdateSector()
                             sendRacerUpdate(false)
                             doPilePfx()
                             PlayAudio(Config.Sounds.Checkpoint.lib, Config.Sounds.Checkpoint.sound)
@@ -1275,6 +1299,7 @@ local function initRacingHudThread()
                         else     -- finished
                             doPilePfx()
                             CurrentRaceData.CurrentCheckpoint = CurrentRaceData.CurrentCheckpoint + 1
+                            checkAndUpdateSector()
                             sendRacerUpdate(true)
                             PlayAudio(Config.Sounds.Finish.lib, Config.Sounds.Finish.sound)
                             finishRace()
@@ -1294,6 +1319,7 @@ local function initRacingHudThread()
                                     CurrentRaceData.BestLap = CurrentRaceData.RaceTime
                                 end
                                 CurrentRaceData.CurrentCheckpoint = CurrentRaceData.CurrentCheckpoint + 1
+                                checkAndUpdateSector()
                                 sendRacerUpdate(true)
                                 finishRace()
                                 AnimpostfxPlay('CrossLineOut', 0, false)
@@ -1314,6 +1340,9 @@ local function initRacingHudThread()
                                 lapStartTime = GetGameTimer()
                                 CurrentRaceData.Lap = CurrentRaceData.Lap + 1
                                 CurrentRaceData.CurrentCheckpoint = 1
+                                CurrentRaceData.SectorTimes = {0, 0, 0}
+                                CurrentRaceData.CurrentSector = 1
+                                CurrentRaceData.SectorStartTime = GetGameTimer()
                                 sendRacerUpdate(false)
 
                                 passedBlip(CurrentRaceData.Checkpoints[CurrentRaceData.CurrentCheckpoint].blip)
@@ -1324,6 +1353,7 @@ local function initRacingHudThread()
                             timeWhenLastCheckpointWasPassed = GetGameTimer()
                         else     -- if next checkpoint
                             CurrentRaceData.CurrentCheckpoint = CurrentRaceData.CurrentCheckpoint + 1
+                            checkAndUpdateSector()
                             if CurrentRaceData.CurrentCheckpoint ~= #CurrentRaceData.Checkpoints then
                                 sendRacerUpdate(false)
                                 passedBlip(CurrentRaceData.Checkpoints[CurrentRaceData.CurrentCheckpoint].blip)
@@ -1385,6 +1415,9 @@ local function handleActiveRace(raceData, trackCheckpoints, Laps)
         Racers = {},
         Position = 0,
         Drift = raceData.Drift or false,
+        SectorTimes = {0, 0, 0},
+        CurrentSector = 1,
+        SectorStartTime = 0,
     }
     DebugLog('Race Was setup:', json.encode(CurrentRaceData, { indent = true }))
     CurrentRaceData.Checkpoints = checkpoints
@@ -1664,6 +1697,9 @@ RegisterNetEvent('cw-racingapp:client:raceCountdown', function(TotalRacers)
             lapStartTime = GetGameTimer()
             startTime = GetGameTimer()
             timeWhenLastCheckpointWasPassed = GetGameTimer()
+            CurrentRaceData.SectorStartTime = GetGameTimer()
+            CurrentRaceData.SectorTimes = {0, 0, 0}
+            CurrentRaceData.CurrentSector = 1
             Countdown = 10
         else
             FreezeEntityPosition(GetVehiclePedIsIn(PlayerPedId(), true), false)

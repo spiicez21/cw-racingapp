@@ -7431,6 +7431,8 @@ export const activeRaceMock: ActiveRace = {
   position: 1,
   totalRacers: 2,
   ghosted: true,
+  sectorTimes: [45230, 38100, 0],
+  currentSector: 3,
   positions: [
     {
       Checkpoint: 2,
