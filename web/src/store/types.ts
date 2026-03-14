@@ -179,6 +179,7 @@ export type ActiveRace = {
   ghosted: boolean;
   sectorTimes: number[];
   currentSector: number;
+  upcomingCheckpoints: { index: number; distance: number; angle: number; isFinish: boolean }[];
 };
 
 export type RacerName = {

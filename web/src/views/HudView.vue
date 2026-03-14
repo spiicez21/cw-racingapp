@@ -2,6 +2,7 @@
   <div class="hud-view">
     <EditorHud v-if="!!globalStore.creatorData && globalStore.activeHudData.InCreator" />
     <RaceHud v-if="globalStore.activeRace && globalStore.activeHudData.InRace" />
+    <CheckpointArrows v-if="globalStore.activeRace && globalStore.activeHudData.InRace && globalStore.activeRace.raceStarted" />
     <DriftResults v-if="globalStore.showDriftResults" />
     <DriftHud v-if="globalStore.showDriftHud" />
     <CountdownHud v-if="globalStore.countdown > -1" :countdownNumber="globalStore.countdown" />
@@ -15,6 +16,7 @@ import RaceHud from "../components/hud/RaceHud.vue";
 import CountdownHud from "../components/hud/CountdownHud.vue";
 import DriftHud from "@/components/hud/DriftHud.vue";
 import DriftResults from "@/components/app/components/drift/DriftResults.vue";
+import CheckpointArrows from "@/components/hud/CheckpointArrows.vue";
 
 const globalStore = useGlobalStore();
 </script>

@@ -7433,6 +7433,11 @@ export const activeRaceMock: ActiveRace = {
   ghosted: true,
   sectorTimes: [45230, 38100, 0],
   currentSector: 3,
+  upcomingCheckpoints: [
+    { index: 2, distance: 87, angle: -75, isFinish: false },
+    { index: 3, distance: 210, angle: 110, isFinish: false },
+    { index: 4, distance: 380, angle: 25, isFinish: true },
+  ],
   positions: [
     {
       Checkpoint: 2,

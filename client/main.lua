@@ -47,6 +47,67 @@ function DebugLog(message, message2, message3, message4)
     end
 end
 
+local function getWrappedCheckpointCoord(index)
+    local total = #CurrentRaceData.Checkpoints
+    if total == 0 then return nil end
+    if CurrentRaceData.TotalLaps > 0 then
+        -- Circuit: wrap around
+        index = ((index - 1) % total) + 1
+        return CurrentRaceData.Checkpoints[index].coords
+    else
+        -- Sprint: no wrap
+        if index < 1 or index > total then return nil end
+        return CurrentRaceData.Checkpoints[index].coords
+    end
+end
+
+local function calcTurnAngleDeg(prev, curr, next)
+    if not prev or not curr or not next then return 0 end
+    local ax = curr.x - prev.x
+    local ay = curr.y - prev.y
+    local bx = next.x - curr.x
+    local by = next.y - curr.y
+    local la = math.sqrt(ax * ax + ay * ay)
+    local lb = math.sqrt(bx * bx + by * by)
+    if la == 0 or lb == 0 then return 0 end
+    ax, ay = ax / la, ay / la
+    bx, by = bx / lb, by / lb
+    local cross = ax * by - ay * bx
+    local dot = math.max(-1.0, math.min(1.0, ax * bx + ay * by))
+    local angle = math.deg(math.acos(dot))
+    if cross < 0 then angle = -angle end
+    return angle
+end
+
+local function getUpcomingCheckpointsData()
+    local result = {}
+    local current = CurrentRaceData.CurrentCheckpoint
+    local total = #CurrentRaceData.Checkpoints
+    local playerCoords = GetEntityCoords(PlayerPedId())
+    for i = 1, 3 do
+        local idx = current + i
+        local coord = getWrappedCheckpointCoord(idx)
+        if not coord then break end
+        local prevCoord = getWrappedCheckpointCoord(idx - 1)
+        local nextCoord = getWrappedCheckpointCoord(idx + 1)
+        local distance = math.floor(#(vector3(playerCoords.x, playerCoords.y, playerCoords.z) - vector3(coord.x, coord.y, coord.z)))
+        local angle = calcTurnAngleDeg(prevCoord, coord, nextCoord)
+        local isFinish = false
+        if CurrentRaceData.TotalLaps == 0 and idx == total then
+            isFinish = true
+        elseif CurrentRaceData.TotalLaps > 0 and CurrentRaceData.Lap == CurrentRaceData.TotalLaps and idx > total then
+            isFinish = true
+        end
+        result[#result + 1] = {
+            index = idx,
+            distance = distance,
+            angle = math.floor(angle),
+            isFinish = isFinish,
+        }
+    end
+    return result
+end
+
 local function updateRaceUi()
     SendNUIMessage({
         action = "update",
@@ -67,6 +128,7 @@ local function updateRaceUi()
             ghosted = CurrentRaceData.Ghosted,
             sectorTimes = CurrentRaceData.SectorTimes or {0, 0, 0},
             currentSector = CurrentRaceData.CurrentSector or 1,
+            upcomingCheckpoints = getUpcomingCheckpointsData(),
         },
         racedata = RaceData,
         active = true
