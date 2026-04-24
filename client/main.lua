@@ -1385,6 +1385,7 @@ local function handleActiveRace(raceData, trackCheckpoints, Laps)
         Racers = {},
         Position = 0,
         Drift = raceData.Drift or false,
+        ItemPayoutData = raceData.ItemPayoutData or nil,
     }
     DebugLog('Race Was setup:', json.encode(CurrentRaceData, { indent = true }))
     CurrentRaceData.Checkpoints = checkpoints
@@ -1554,7 +1555,17 @@ RegisterNetEvent('cw-racingapp:client:leaveRace', function()
     unGhostPlayer()
     deleteCurrentRaceCheckpoints()
     FreezeEntityPosition(GetVehiclePedIsIn(PlayerPedId(), false), false)
+    RaceData.InRace = false
+    LocalPlayer.state:set('inRace', false, true)
+    LocalPlayer.state:set('raceId', nil, true)
     CurrentRaceData.RaceId = nil
+    SendNUIMessage({
+        type = "race",
+        action = "update",
+        data = {},
+        racedata = RaceData,
+        active = false
+    })
 end)
 
 RegisterNetEvent("cw-racingapp:client:DeletetrackConfirmed", function(data)
@@ -1751,7 +1762,7 @@ function HasAuth(tradeType, userType)
         return false
     else
         DebugLog('Requiement is false for', userType)
-        return true
+        return hasPermission(userType)
     end
 end
 

@@ -28,12 +28,18 @@ end
 
 local function leftRace(src)
     local player = Player(src)
+    if not player then
+        return
+    end
     player.state.inRace = false
     player.state.raceId = nil
 end
 
 local function setInRace(src, raceId)
     local player = Player(src)
+    if not player then
+        return
+    end
     player.state.inRace = true
     player.state.raceId = raceId
 end
@@ -132,7 +138,7 @@ local function handleAddMoney(src, moneyType, amount, racerName, textKey)
 end
 
 local function handleRemoveMoney(src, moneyType, amount, racerName)
-    if UseDebug then print('Attempting to charge', racerName, amount, moneyType) end
+    if UseDebug then print('Attempting to charge', json.encode({ src = src, moneyType = moneyType, amount = amount, racerName = racerName }, {indent=true})) end
     if moneyType == 'racingcrypto' then
         if RacingCrypto.removeCrypto(racerName, amount) then
             NotifyHandler(src,
@@ -182,15 +188,177 @@ local function giveSplit(src, racers, position, pot, racerName)
     end
 end
 
-local function handOutParticipationTrophy(src, position, racerName)
+local function handOutParticipationTrophy(src, position, racerName, raceDistance)
     if Config.ParticipationTrophies.amount[position] then
-        handleAddMoney(src, Config.Payments.participationPayout, Config.ParticipationTrophies.amount[position], racerName)
+        local baseAmount = Config.ParticipationTrophies.amount[position]
+        local finalAmount = baseAmount
+
+        -- Apply length modifier if enabled
+        local lm = Config.ParticipationTrophies.lengthModifier
+        if lm and lm.enabled and lm.defaultLength and lm.defaultLength > 0 and raceDistance and raceDistance > 0 then
+            local multiplier = raceDistance / lm.defaultLength
+            if lm.minMultiplier then multiplier = math.max(multiplier, lm.minMultiplier) end
+            if lm.maxMultiplier then multiplier = math.min(multiplier, lm.maxMultiplier) end
+            finalAmount = math.floor(baseAmount * multiplier)
+            if UseDebug then
+                print(string.format('Participation length modifier: distance=%d, default=%d, multiplier=%.2f, base=%d, final=%d',
+                    raceDistance, lm.defaultLength, multiplier, baseAmount, finalAmount))
+            end
+        end
+
+        if finalAmount > 0 then
+            handleAddMoney(src, Config.Payments.participationPayout, finalAmount, racerName)
+        end
     end
 end
 
 local function handOutAutomationPayout(src, amount, racerName)
     if Config.Payments.automationPayout then
         handleAddMoney(src, Config.Payments.automationPayout, amount, racerName, 'extra_payout')
+    end
+end
+
+-- ============================================================================
+-- ITEM PAYOUT SYSTEM
+-- ============================================================================
+
+--- Picks a weighted random item from a named item list.
+--- @param listName string The key in Config.ItemPayouts.lists
+--- @return table|nil A table with { name, amount, metadata } or nil if list not found
+local function pickRandomItem(listName)
+    local list = Config.ItemPayouts and Config.ItemPayouts.lists and Config.ItemPayouts.lists[listName]
+    if not list or #list == 0 then
+        if UseDebug then print('^1[ItemPayout] Item list not found or empty: ' .. tostring(listName) .. '^0') end
+        return nil
+    end
+
+    -- Calculate total weight
+    local totalWeight = 0
+    for _, item in ipairs(list) do
+        totalWeight = totalWeight + (item.weight or 1)
+    end
+
+    -- Pick random based on weight
+    local roll = math.random() * totalWeight
+    local cumulative = 0
+    for _, item in ipairs(list) do
+        cumulative = cumulative + (item.weight or 1)
+        if roll <= cumulative then
+            -- Determine amount from range
+            local amount = 1
+            if item.amount then
+                local min = item.amount[1] or 1
+                local max = item.amount[2] or min
+                amount = math.random(min, max)
+            end
+            return {
+                name = item.name,
+                amount = amount,
+                metadata = item.metadata or nil,
+            }
+        end
+    end
+
+    -- Fallback (shouldn't happen)
+    local fallback = list[1]
+    return { name = fallback.name, amount = 1, metadata = fallback.metadata or nil }
+end
+
+--- Checks whether a given finishing position qualifies for an item payout.
+--- @param position number The racer's finishing position (1-based)
+--- @param styleName string The key in Config.ItemPayouts.styles
+--- @return boolean
+local function positionQualifiesForItemPayout(position, styleName)
+    local style = Config.ItemPayouts and Config.ItemPayouts.styles and Config.ItemPayouts.styles[styleName]
+    if not style then
+        if UseDebug then print('^1[ItemPayout] Payout style not found: ' .. tostring(styleName) .. '^0') end
+        return false
+    end
+
+    if style.type == 'all' then
+        return true
+    elseif style.type == 'positions' then
+        if style.positions then
+            for _, pos in ipairs(style.positions) do
+                if pos == position then
+                    return true
+                end
+            end
+        end
+        return false
+    end
+
+    return false
+end
+
+--- Attempts to give item payout to a racer based on race's itemPayoutData or the global default.
+--- Race-specific itemPayoutData overrides the default. Checks minimum race length if configured.
+--- @param src number Player source
+--- @param position number Finishing position
+--- @param raceData table The Races[raceId] data
+--- @param racerName string The racer's display name
+local function handleItemPayout(src, position, raceData, racerName)
+    -- Master toggle check
+    if not Config.ItemPayouts or not Config.ItemPayouts.enabled then return end
+
+    -- Resolve effective payout data: race-specific overrides default
+    local itemPayoutData = raceData.ItemPayoutData
+    if not itemPayoutData then
+        -- Fall back to default if configured
+        local default = Config.ItemPayouts and Config.ItemPayouts.default
+        if not default then return end
+        itemPayoutData = default
+    end
+
+    local listName = itemPayoutData.itemList
+    local styleName = itemPayoutData.payoutStyle
+
+    if UseDebug then
+        print('Handling item payout for', racerName, 'position', position)
+        print('Using itemPayoutData:', json.encode(itemPayoutData, { indent = true }))
+    end
+
+    if not listName or not styleName then
+        if UseDebug then print('^1[ItemPayout] Missing itemList or payoutStyle in itemPayoutData^0') end
+        return
+    end
+
+    -- Check minimum race length requirement
+    local minLength = itemPayoutData.minimumRaceLength
+    if minLength and minLength > 0 and raceData.TrackId then
+        local trackDistance = Tracks[raceData.TrackId] and Tracks[raceData.TrackId].Distance or 0
+        local laps = raceData.Laps or 0
+        local totalDistance = trackDistance
+        if laps > 0 then
+            totalDistance = trackDistance * laps
+        end
+        if totalDistance < minLength then
+            if UseDebug then
+                print('[ItemPayout] Race distance ' .. totalDistance .. 'm is below minimum ' .. minLength .. 'm. Skipping item payout.')
+            end
+            return
+        end
+    end
+
+    if not positionQualifiesForItemPayout(position, styleName) then
+        if UseDebug then print('[ItemPayout] Position ' .. position .. ' does not qualify for style: ' .. styleName) end
+        return
+    end
+
+    local item = pickRandomItem(listName)
+    if not item then
+        if UseDebug then print('^1[ItemPayout] Failed to pick item from list: ' .. listName .. '^0') end
+        return
+    end
+
+    if UseDebug then
+        print('^2[ItemPayout] Giving ' .. racerName .. ' (pos ' .. position .. '): ' ..
+            item.amount .. 'x ' .. item.name .. '^0')
+    end
+
+    local success = giveItem(src, item.name, item.amount, item.metadata)
+    if not success then
+        if UseDebug then print('^1[ItemPayout] Failed to give item to ' .. racerName .. '^0') end
     end
 end
 
@@ -205,6 +373,24 @@ end
 local function getRankingForRacer(racerName)
     if UseDebug then print('Fetching ranking for racer', racerName) end
     return RADB.getRaceUserRankingByName(racerName) or 0
+end
+
+local function getMaxTracksForCitizenId(citizenId)
+    if Config.CustomAmountsOfTracks and Config.CustomAmountsOfTracks[citizenId] then
+        return Config.CustomAmountsOfTracks[citizenId]
+    end
+
+    return Config.MaxCharacterTracks
+end
+
+local function isTrackLimitReached(citizenId)
+    if not Config.LimitTracks or not Config.UseNameValidation or not citizenId then
+        return false, 0, 0
+    end
+
+    local tracks = RADB.getTracksByCitizenId(citizenId)
+    local maxTracks = getMaxTracksForCitizenId(citizenId)
+    return #tracks >= maxTracks, #tracks, maxTracks
 end
 
 local function updateRacerElo(source, racerName, eloChange)
@@ -280,7 +466,10 @@ local function handleDriftPayouts(raceId, raceData)
         if Config.ParticipationTrophies.enabled and Config.ParticipationTrophies.minimumOfRacers <= amountOfRacers then
             if not Config.ParticipationTrophies.requireBuyins or
                 (Config.ParticipationTrophies.requireBuyins and Config.ParticipationTrophies.buyInMinimum >= raceData.BuyIn) then
-                handOutParticipationTrophy(src, position, racer.RacerName)
+                local driftDistance = Tracks[raceData.TrackId] and Tracks[raceData.TrackId].Distance or 0
+                local driftLaps = raceData.TotalLaps or 0
+                if driftLaps > 1 then driftDistance = driftDistance * driftLaps end
+                handOutParticipationTrophy(src, position, racer.RacerName, driftDistance)
             end
         end
 
@@ -308,6 +497,9 @@ local function handleDriftPayouts(raceId, raceData)
             end
             handOutAutomationPayout(src, total, racer.RacerName)
         end
+
+        -- Item payouts
+        handleItemPayout(src, position, raceData, racer.RacerName)
     end
 end
 
@@ -384,17 +576,38 @@ function CompleteRace(amountOfRacers, raceData)
     Races[raceData.RaceId].MaxClass = nil
 end
 
+local isRaceOrganizerSource
+local getRaceRacerEntry
+local raceResultAlreadyRecorded
+
 RegisterNetEvent('cw-racingapp:server:finishPlayer',
     function(raceData, totalTime, totalLaps, bestLap, carClass, vehicleModel, ranking, racingCrew, driftScore)
         local src = source
+        if type(raceData) ~= 'table' or not raceData.RaceId then
+            return
+        end
+
         local raceId = raceData.RaceId
-        local availableKey = GetOpenedRaceKey(raceData.RaceId)
-        local racerName = raceData.RacerName
+        local _, racerData = getRaceRacerEntry(raceId, src)
+        if not racerData then
+            NotifyHandler(src, Lang("youre_not_in_the_race"), 'error')
+            TriggerClientEvent('cw-racingapp:client:leaveRace', src)
+            leftRace(src)
+            return
+        end
+
+        local availableKey = GetOpenedRaceKey(raceId)
+        local racerName = racerData.RacerName
         local playersFinished = 0
         local amountOfRacers = 0
-        local reversed = Races[raceData.RaceId].Reversed
+        local reversed = Races[raceId].Reversed
 
-        local isDrift = Races[raceData.RaceId].Drift or false
+        local isDrift = Races[raceId].Drift or false
+
+        if raceResultAlreadyRecorded(raceId, racerData.RacerId, racerName) then
+            if UseDebug then print('Ignoring duplicate finish submission for', racerName, 'in race', raceId) end
+            return
+        end
 
         if UseDebug then
             print('^3=== Finishing Racer: ' .. racerName .. ' ===^0')
@@ -421,10 +634,10 @@ RegisterNetEvent('cw-racingapp:server:finishPlayer',
             CarClass = carClass,
             VehicleModel = vehicleModel,
             RacerName = racerName,
-            RacerId = raceData.RacerId,
-            Ranking = ranking,
+            RacerId = racerData.RacerId,
+            Ranking = getRankingForRacer(racerName),
             RacerSource = src,
-            RacingCrew = racingCrew
+            RacingCrew = racerData.RacerCrew
         }
         if UseDebug then
             print('Recording race result:', json.encode(raceResult, { indent = true }))
@@ -433,7 +646,7 @@ RegisterNetEvent('cw-racingapp:server:finishPlayer',
 
         if isDrift then
             if UseDebug then print('Drift score:', driftScore) end
-            FinishDriftRacer(src, raceData, driftScore, carClass, vehicleModel, racingCrew, totalTime)
+            FinishDriftRacer(src, raceData, driftScore, carClass, vehicleModel, racerData.RacerCrew, totalTime)
         end
 
         local amountOfRacersThatLeft = 0
@@ -476,7 +689,7 @@ RegisterNetEvent('cw-racingapp:server:finishPlayer',
                         if UseDebug then print('Participation Trophies buy in check passed', src) end
                         if not Config.ParticipationTrophies.requireRanked or (Config.ParticipationTrophies.requireRanked and AvailableRaces[availableKey].Ranked) then
                             if UseDebug then print('Participation Trophies Rank check passed, handing out to', src) end
-                            handOutParticipationTrophy(src, playersFinished, racerName)
+                            handOutParticipationTrophy(src, playersFinished, racerName, distance)
                         end
                     end
                 else
@@ -522,6 +735,9 @@ RegisterNetEvent('cw-racingapp:server:finishPlayer',
                     handOutAutomationPayout(src, total, racerName)
                 end
             end
+
+            -- Item payouts
+            handleItemPayout(src, playersFinished, Races[raceData.RaceId], racerName)
         end
 
         local bountyResult = BountyHandler.checkBountyCompletion(racerName, vehicleModel, ranking, raceData.TrackId,
@@ -569,11 +785,28 @@ RegisterNetEvent('cw-racingapp:server:finishPlayer',
 
 RegisterNetEvent('cw-racingapp:server:createTrack', function(raceName, racerName, racerid, checkpoints)
     local src = source
-    if UseDebug then print(src, racerName, 'is creating a track named', raceName) end
+    local citizenId = getCitizenId(src)
+    local activeRaceUser = citizenId and RADB.getActiveRacerName(citizenId)
+    local activeRacerName = activeRaceUser and activeRaceUser.racername
+    local activeRacerId = activeRaceUser and activeRaceUser.racerid
 
-    if IsPermissioned(racerName, 'create') then
+    if UseDebug then print(src, activeRacerName or racerName, 'is creating a track named', raceName) end
+
+    if not activeRaceUser then
+        NotifyHandler(src, Lang("error_no_user"), 'error')
+        return
+    end
+
+    local limitReached, _, maxTracks = isTrackLimitReached(citizenId)
+    if limitReached then
+        NotifyHandler(src, Lang("max_tracks") .. maxTracks, 'error')
+        return
+    end
+
+    if IsPermissioned(activeRacerName, 'create') then
         if IsNameAvailable(raceName) then
-            TriggerClientEvent('cw-racingapp:client:startRaceEditor', src, raceName, racerName, racerid, nil, checkpoints)
+            TriggerClientEvent('cw-racingapp:client:startRaceEditor', src, raceName, activeRacerName, activeRacerId, nil,
+                checkpoints)
         else
             NotifyHandler(src, Lang("race_name_exists"), 'error')
         end
@@ -594,19 +827,31 @@ end
 
 RegisterNetEvent('cw-racingapp:server:joinRace', function(RaceData)
     local src = source
+    if type(RaceData) ~= 'table' then
+        if UseDebug then print('JoinRace called with invalid payload') end
+        return
+    end
+
     local playerVehicleEntity = RaceData.PlayerVehicleEntity
     local raceId = RaceData.RaceId
     local trackId = RaceData.TrackId
     local availableKey = GetOpenedRaceKey(RaceData.RaceId)
-    local racerName = RaceData.RacerName
-    local racerCrew = RaceData.RacerCrew
-    local racerId = RaceData.RacerId
 
     local citizenId = getCitizenId(src)
     if not citizenId then
         error("Citizen ID not found for source: " .. tostring(src))
         return
     end
+
+    local activeRaceUser = RADB.getActiveRacerName(citizenId)
+    if not activeRaceUser or not activeRaceUser.racername then
+        NotifyHandler(src, Lang("error_lacking_user"), 'error')
+        return
+    end
+
+    local racerName = activeRaceUser.racername
+    local racerCrew = activeRaceUser.crew or ''
+    local racerId = activeRaceUser.racerid
     local currentRaceId = GetCurrentRace(citizenId)
 
     if UseDebug then
@@ -618,6 +863,34 @@ RegisterNetEvent('cw-racingapp:server:joinRace', function(RaceData)
         print('Racer Name:', racerName)
         print('Racer Crew:', racerCrew)
         print('Racer Id:', racerId)
+    end
+
+    if not raceId or not trackId then
+        if UseDebug then print('JoinRace missing raceId or trackId', raceId, trackId) end
+        return
+    end
+
+    if not Races[raceId] then
+        if UseDebug then print('JoinRace called for missing race', raceId) end
+        NotifyHandler(src, Lang("race_does_not_exist"), 'error')
+        return
+    end
+
+    if not Tracks[trackId] then
+        if UseDebug then print('JoinRace called for missing track', trackId) end
+        NotifyHandler(src, Lang("no_track_found"), 'error')
+        return
+    end
+
+    if Races[raceId].TrackId ~= trackId then
+        if UseDebug then print('JoinRace track mismatch', raceId, trackId, Races[raceId].TrackId) end
+        return
+    end
+
+    if not availableKey or not AvailableRaces[availableKey] then
+        if UseDebug then print('JoinRace called for unavailable race', raceId, availableKey) end
+        NotifyHandler(src, Lang("race_does_not_exist"), 'error')
+        return
     end
 
     if isToFarAway(src, trackId, RaceData.Reversed) then
@@ -709,9 +982,9 @@ RegisterNetEvent('cw-racingapp:server:joinRace', function(RaceData)
     end
 end)
 
-local function assignNewOrganizer(raceId, src)
+local function assignNewOrganizer(raceId, leavingCitizenId)
     for citId, racerData in pairs(Races[raceId].Racers) do
-        if citId ~= getCitizenId(src) then
+        if citId ~= leavingCitizenId then
             Races[raceId].SetupCitizenId = citId
             NotifyHandler(racerData.RacerSource, Lang("new_host"))
             for _, racer in pairs(Races[raceId].Racers) do
@@ -731,6 +1004,125 @@ RegisterNetEvent('cw-racingapp:server:leaveCurrentRace', function(src)
     leaveCurrentRace(src)
 end)
 
+local function findRaceRacerBySource(src)
+    for raceId, race in pairs(Races) do
+        for citizenId, racerData in pairs(race.Racers) do
+            if racerData.RacerSource == src then
+                return raceId, citizenId, racerData
+            end
+        end
+    end
+end
+
+local function cleanupRaceRacer(raceId, citizenId, src, racerName, reason, triggerLeaveEvent)
+    if not raceId or not citizenId or not Races[raceId] then
+        return false
+    end
+
+    local racerData = Races[raceId].Racers[citizenId]
+    if not racerData then
+        return false
+    end
+
+    racerName = racerName or racerData.RacerName
+    local availableKey = GetOpenedRaceKey(raceId)
+
+    if not Races[raceId].Automated and availableKey and AvailableRaces[availableKey] then
+        local creatorCitizenId = AvailableRaces[availableKey].SetupCitizenId
+        if not creatorCitizenId then
+            if UseDebug then print('No creator citizen ID found for race', raceId) end
+        else
+            local creator = getSrcOfPlayerByCitizenId(creatorCitizenId)
+            if creator then
+                NotifyHandler(creator, Lang("race_someone_left"))
+            end
+        end
+    end
+
+    local amountOfRacers = 0
+    local playersFinished = 0
+    for _, v in pairs(Races[raceId].Racers) do
+        if v.Finished then
+            playersFinished = playersFinished + 1
+        end
+        amountOfRacers = amountOfRacers + 1
+    end
+    if not racerData.Finished then
+        if NotFinished[raceId] ~= nil then
+            NotFinished[raceId][#NotFinished[raceId] + 1] = {
+                TotalTime = "DNF",
+                BestLap = "DNF",
+                Holder = racerName
+            }
+        else
+            NotFinished[raceId] = {}
+            NotFinished[raceId][#NotFinished[raceId] + 1] = {
+                TotalTime = "DNF",
+                BestLap = "DNF",
+                Holder = racerName
+            }
+        end
+    end
+
+    Races[raceId].Racers[citizenId] = nil
+    if Races[raceId].SetupCitizenId == citizenId then
+        assignNewOrganizer(raceId, citizenId)
+    end
+
+    local racersLeft = 0
+    for _, _ in pairs(Races[raceId].Racers) do
+        racersLeft = racersLeft + 1
+    end
+
+    -- Check if last racer
+    if racersLeft == 0 then
+        -- Complete race if leaving last
+        if not Races[raceId].Automated then
+            if UseDebug then print(citizenId, ' was the last racer. ^3Cancelling race^0') end
+            resetTrack(raceId, 'last racer left')
+            if availableKey then
+                table.remove(AvailableRaces, availableKey)
+            end
+            if triggerLeaveEvent and src and GetPlayerName(src) then
+                NotifyHandler(src, Lang("race_last_person"))
+            end
+            NotFinished[raceId] = nil
+        else
+            if UseDebug then print(citizenId, ' was the last racer. ^Race was Automated. No cancel.^0') end
+        end
+    elseif availableKey and AvailableRaces[availableKey] then
+        AvailableRaces[availableKey].RaceData = Races[raceId]
+    end
+
+    playersFinished = 0
+    for _, v in pairs(Races[raceId].Racers) do
+        if v.Finished then
+            playersFinished = playersFinished + 1
+        end
+    end
+    if racersLeft > 0 and playersFinished == racersLeft then
+        if UseDebug then print('Last racer to leave') end
+        CompleteRace(amountOfRacers, Races[raceId])
+    end
+
+    if triggerLeaveEvent and src and GetPlayerName(src) then
+        TriggerClientEvent('cw-racingapp:client:leaveRace', src)
+    end
+    if src then
+        leftRace(src)
+    end
+
+    for _, racer in pairs(Races[raceId].Racers) do
+        TriggerClientEvent('cw-racingapp:client:updateActiveRacers', racer.RacerSource, raceId, Races[raceId].Racers)
+    end
+    if triggerLeaveEvent and Races[raceId].Ranked and Races[raceId].Started and amountOfRacers > 1 and reason then
+        if Config.EloPunishments[reason] then
+            updateRacerElo(src, racerName, Config.EloPunishments[reason])
+        end
+    end
+    return true
+end
+
 RegisterNetEvent('cw-racingapp:server:leaveRace', function(RaceData, reason)
     if UseDebug then
         print('Player left race', source)
@@ -745,77 +1137,44 @@ RegisterNetEvent('cw-racingapp:server:leaveRace', function(RaceData, reason)
         return
     end
 
-    local racerName = RaceData.RacerName
+    if type(RaceData) ~= 'table' or not RaceData.RaceId then
+        if UseDebug then print('LeaveRace called with invalid race data') end
+        TriggerClientEvent('cw-racingapp:client:leaveRace', src)
+        leftRace(src)
+        return
+    end
 
     local raceId = RaceData.RaceId
-    local availableKey = GetOpenedRaceKey(raceId)
-
-    if not Races[raceId].Automated then
-        local creator = getSrcOfPlayerByCitizenId(AvailableRaces[availableKey].SetupCitizenId)
-
-        if creator then
-            NotifyHandler(creator, Lang("race_someone_left"))
-        end
+    if not Races[raceId] then
+        if UseDebug then print('LeaveRace called for missing race', raceId) end
+        TriggerClientEvent('cw-racingapp:client:leaveRace', src)
+        leftRace(src)
+        return
     end
 
-    local amountOfRacers = 0
-    local playersFinished = 0
-    for _, v in pairs(Races[raceId].Racers) do
-        if v.Finished then
-            playersFinished = playersFinished + 1
-        end
-        amountOfRacers = amountOfRacers + 1
-    end
-    if NotFinished[raceId] ~= nil then
-        NotFinished[raceId][#NotFinished[raceId] + 1] = {
-            TotalTime = "DNF",
-            BestLap = "DNF",
-            Holder = racerName
-        }
-    else
-        NotFinished[raceId] = {}
-        NotFinished[raceId][#NotFinished[raceId] + 1] = {
-            TotalTime = "DNF",
-            BestLap = "DNF",
-            Holder = racerName
-        }
-    end
-    -- Races[raceId].Racers[citizenId] = nil
-    if Races[raceId].SetupCitizenId == citizenId then
-        assignNewOrganizer(raceId, src)
+    local racerData = Races[raceId].Racers[citizenId]
+    if not racerData then
+        if UseDebug then print('LeaveRace called, but racer was not found in race', raceId, citizenId) end
+        TriggerClientEvent('cw-racingapp:client:leaveRace', src)
+        leftRace(src)
+        return
     end
 
-    -- Check if last racer
-    if (amountOfRacers - 1) == 0 then
-        -- Complete race if leaving last
-        if not Races[raceId].Automated then
-            if UseDebug then print(citizenId, ' was the last racer. ^3Cancelling race^0') end
-            resetTrack(raceId, 'last racer left')
-            table.remove(AvailableRaces, availableKey)
-            NotifyHandler(src, Lang("race_last_person"))
-            NotFinished[raceId] = nil
-        else
-            if UseDebug then print(citizenId, ' was the last racer. ^Race was Automated. No cancel.^0') end
-        end
-    else
-        AvailableRaces[availableKey].RaceData = Races[raceId]
-    end
-    if playersFinished == amountOfRacers - 1 then
-        if UseDebug then print('Last racer to leave') end
-        CompleteRace(amountOfRacers, RaceData)
+    cleanupRaceRacer(raceId, citizenId, src, racerData.RacerName or RaceData.RacerName, reason, true)
+end)
+
+AddEventHandler('playerDropped', function()
+    local src = source
+    local raceId, citizenId, racerData = findRaceRacerBySource(src)
+    if not raceId or not citizenId or not racerData then
+        return
     end
 
-    TriggerClientEvent('cw-racingapp:client:leaveRace', src)
-    leftRace(src)
+    if UseDebug then
+        print('Cleaning up dropped player from race', raceId, citizenId, racerData.RacerName)
+    end
 
-    for _, racer in pairs(Races[raceId].Racers) do
-        TriggerClientEvent('cw-racingapp:client:updateRaceRacers', racer.RacerSource, raceId, Races[raceId].Racers)
-    end
-    if RaceData.Ranked and RaceData.Started and RaceData.TotalRacers > 1 and reason then
-        if Config.EloPunishments[reason] then
-            updateRacerElo(src, racerName, Config.EloPunishments[reason])
-        end
-    end
+    cleanupRaceRacer(raceId, citizenId, src, racerData.RacerName, 'disconnect', false)
 end)
 
 local function createTimeoutThread(raceId)
@@ -886,10 +1245,19 @@ local function joinRaceByRaceId(raceId, src)
 end
 exports('joinRaceByRaceId', joinRaceByRaceId)
 
+local function getActiveRaceUserForSource(src)
+    local citizenId = getCitizenId(src)
+    if not citizenId then
+        return nil
+    end
+
+    return RADB.getActiveRacerName(citizenId)
+end
+
 local function setupRace(setupData, src)
     local trackId = setupData.trackId
     local laps = setupData.laps
-    local racerName = setupData.hostName or Config.AutoMatedRacesHostName
+    local racerName = Config.AutoMatedRacesHostName
     local maxClass = setupData.maxClass
     local ghostingEnabled = setupData.ghostingEnabled
     local ghostingTime = setupData.ghostingTime
@@ -903,6 +1271,36 @@ local function setupRace(setupData, src)
     local hidden = setupData.hidden
     local silent = setupData.silent
     local drift = setupData.drift
+    local itemPayoutData = setupData.itemPayoutData
+
+    -- Validate itemPayoutData if provided
+    if itemPayoutData then
+        if not itemPayoutData.itemList or not itemPayoutData.payoutStyle then
+            if UseDebug then print('^1[ItemPayout] Invalid itemPayoutData: missing itemList or payoutStyle^0') end
+            itemPayoutData = nil
+        elseif not Config.ItemPayouts or not Config.ItemPayouts.lists[itemPayoutData.itemList] then
+            if UseDebug then print('^1[ItemPayout] Unknown item list: ' .. tostring(itemPayoutData.itemList) .. '^0') end
+            itemPayoutData = nil
+        elseif not Config.ItemPayouts.styles[itemPayoutData.payoutStyle] then
+            if UseDebug then print('^1[ItemPayout] Unknown payout style: ' .. tostring(itemPayoutData.payoutStyle) .. '^0') end
+            itemPayoutData = nil
+        end
+    else
+        if Config.ItemPayouts and Config.ItemPayouts.enabled then
+            if UseDebug then print('^3[ItemPayout] No item payout data provided, but item payouts are enabled. Using default item payout.^0') end
+            local defaults = Config.ItemPayouts.default
+            -- if defaults are not defined then skip
+            if not defaults or not defaults.itemList or not defaults.payoutStyle then
+                if UseDebug then print('^1[ItemPayout] Invalid default item payout configuration. Skipping item payouts.^0') end
+                 itemPayoutData = nil
+            else
+                itemPayoutData = {
+                    itemList = defaults.itemList,
+                    payoutStyle = defaults.payoutStyle
+                }
+            end
+        end
+    end
 
     if not HostingIsAllowed then
         if src then NotifyHandler(src, Lang("hosting_not_allowed"), 'error') end
@@ -912,7 +1310,25 @@ local function setupRace(setupData, src)
     local raceId = GenerateRaceId()
 
     if UseDebug then
-        print('Setting up race', 'RaceID: ' .. raceId or 'FAILED TO GENERATE RACE ID', json.encode(setupData))
+        print('Setting up race', 'RaceID: ' .. raceId or 'FAILED TO GENERATE RACE ID', json.encode({
+            trackId = trackId,
+            laps = laps,
+            racerName = racerName,
+            maxClass = maxClass,
+            ghostingEnabled = ghostingEnabled,
+            ghostingTime = ghostingTime,
+            buyIn = buyIn,
+            ranked = ranked,
+            reversed = reversed,
+            participationAmount = participationAmount,
+            participationCurrency = participationCurrency,
+            firstPerson = firstPerson,
+            automated = automated,
+            hidden = hidden,
+            silent = silent,
+            drift = drift,
+            itemPayoutData = itemPayoutData
+        }))
     end
 
     if not src then
@@ -920,6 +1336,14 @@ local function setupRace(setupData, src)
             print('No Source was included. Defaulting to Automated')
         end
         automated = true
+    else
+        local activeRaceUser = getActiveRaceUserForSource(src)
+        if not activeRaceUser or not activeRaceUser.racername then
+            NotifyHandler(src, Lang("error_lacking_user"), 'error')
+            return false
+        end
+
+        racerName = activeRaceUser.racername
     end
 
     if Tracks[trackId] ~= nil then
@@ -956,6 +1380,7 @@ local function setupRace(setupData, src)
                 Races[raceId].FirstPerson = firstPerson
                 Races[raceId].Hidden = hidden
                 Races[raceId].Drift = drift
+                Races[raceId].ItemPayoutData = itemPayoutData
                 Races[raceId].ParticipationAmount = tonumber(participationAmount)
                 Races[raceId].ParticipationCurrency = participationCurrency
                 Races[raceId].ExpirationTime = expirationTime
@@ -982,6 +1407,7 @@ local function setupRace(setupData, src)
                     ExpirationDuration = expirationDuration,
                     Hidden = hidden,
                     Drift = drift,
+                    ItemPayoutData = itemPayoutData,
                 }
                 AvailableRaces[#AvailableRaces + 1] = allRaceData
                 if not automated then
@@ -1020,6 +1446,12 @@ exports('setupRace', setupRace)
 
 RegisterServerCallback('cw-racingapp:server:setupRace', function(source, setupData)
     local src = source
+    local activeRaceUser = getActiveRaceUserForSource(src)
+    if not activeRaceUser or not activeRaceUser.racername then
+        NotifyHandler(src, Lang("error_lacking_user"), 'error')
+        return false
+    end
+
     if not Tracks[setupData.trackId] then
         NotifyHandler(src, Lang("no_track_found") .. tostring(setupData.trackId), 'error')
     end
@@ -1034,9 +1466,10 @@ RegisterServerCallback('cw-racingapp:server:setupRace', function(source, setupDa
         end
         return false
     end
-    if (setupData.buyIn > 0 and not hasEnoughMoney(src, Config.Payments.racing, setupData.buyIn, setupData.hostName)) then
+    if (setupData.buyIn > 0 and not hasEnoughMoney(src, Config.Payments.racing, setupData.buyIn, activeRaceUser.racername)) then
         NotifyHandler(src, Lang("not_enough_money"))
     else
+        setupData.hostName = activeRaceUser.racername
         setupData.automated = false
         return setupRace(setupData, src)
     end
@@ -1078,6 +1511,22 @@ local function generateAutomatedRace()
 end
 
 RegisterNetEvent('cw-racingapp:server:newAutoHost', function()
+    local src = source
+    if src and src > 0 then
+        local citizenId = getCitizenId(src)
+        local raceUser = citizenId and RADB.getActiveRacerName(citizenId)
+
+        if not raceUser then
+            NotifyHandler(src, Lang("error_no_user"), 'error')
+            return
+        end
+
+        if not (Config.Permissions[raceUser.auth] and Config.Permissions[raceUser.auth].handleAutoHost) then
+            NotifyHandler(src, Lang("not_auth"), 'error')
+            return
+        end
+    end
+
     generateAutomatedRace()
 end)
 
@@ -1096,6 +1545,19 @@ if Config.AutomatedOptions and Config.AutomatedRaces then
 end
 
 RegisterNetEvent('cw-racingapp:server:updateRaceState', function(raceId, started, waiting)
+    if not raceId or not Races[raceId] then
+        if UseDebug then print('Could not update race state, race not found', raceId) end
+        return
+    end
+
+    if not isRaceOrganizerSource(source, raceId) then
+        if source and source > 0 then
+            NotifyHandler(source, Lang("not_auth"), 'error')
+        end
+        if UseDebug then print('Blocked unauthorized race state update for', raceId, 'from', source) end
+        return
+    end
+
     Races[raceId].Waiting = waiting
     Races[raceId].Started = started
 end)
@@ -1150,16 +1612,70 @@ local function updateTimer(raceId)
     Timers[raceId] = GetGameTimer()
 end
 
+isRaceOrganizerSource = function(src, raceId)
+    if not raceId or not Races[raceId] then
+        return false
+    end
+
+    if Races[raceId].Automated then
+        return true
+    end
+
+    local numericSrc = tonumber(src) or 0
+    if numericSrc <= 0 then
+        return true
+    end
+
+    local citizenId = getCitizenId(numericSrc)
+    if not citizenId then
+        return false
+    end
+
+    return Races[raceId].SetupCitizenId == citizenId
+end
+
+getRaceRacerEntry = function(raceId, src)
+    if not raceId or not Races[raceId] or not Races[raceId].Racers then
+        return nil, nil
+    end
+
+    local citizenId = getCitizenId(src)
+    if not citizenId then
+        return nil, nil
+    end
+
+    return citizenId, Races[raceId].Racers[citizenId]
+end
+
+raceResultAlreadyRecorded = function(raceId, racerId, racerName)
+    local raceResults = RaceResults[raceId]
+    if not raceResults or not raceResults.Result then
+        return false
+    end
+
+    for _, result in ipairs(raceResults.Result) do
+        if racerId and result.RacerId == racerId then
+            return true
+        end
+
+        if racerName and result.RacerName == racerName then
+            return true
+        end
+    end
+
+    return false
+end
+
 RegisterNetEvent('cw-racingapp:server:updateRacerData', function(raceId, checkpoint, lap, finished, raceTime)
     local src = source
-    local citizenId = getCitizenId(src)
-    if Races[raceId].Racers[citizenId] then
-        Races[raceId].Racers[citizenId].Checkpoint = checkpoint
-        Races[raceId].Racers[citizenId].Lap = lap
-        Races[raceId].Racers[citizenId].Finished = finished
-        Races[raceId].Racers[citizenId].RaceTime = raceTime
+    local citizenId, racerData = getRaceRacerEntry(raceId, src)
+    if racerData then
+        racerData.Checkpoint = checkpoint
+        racerData.Lap = lap
+        racerData.Finished = finished
+        racerData.RaceTime = raceTime
 
-        Races[raceId].Racers[citizenId].CheckpointTimes[#Races[raceId].Racers[citizenId].CheckpointTimes + 1] = {
+        racerData.CheckpointTimes[#racerData.CheckpointTimes + 1] = {
             lap =
                 lap,
             checkpoint = checkpoint,
@@ -1169,7 +1685,7 @@ RegisterNetEvent('cw-racingapp:server:updateRacerData', function(raceId, checkpo
         for _, racer in pairs(Races[raceId].Racers) do
             if GetPlayerName(racer.RacerSource) then
                 TriggerClientEvent('cw-racingapp:client:updateRaceRacerData', racer.RacerSource, raceId, citizenId,
-                    Races[raceId].Racers[citizenId])
+                    racerData)
             else
                 if UseDebug then
                     print('^1Could not find player with source^0', racer.RacerSource)
@@ -1180,7 +1696,7 @@ RegisterNetEvent('cw-racingapp:server:updateRacerData', function(raceId, checkpo
     else
         -- Attemt to make sure script dont break if something goes wrong
         NotifyHandler(src, Lang("youre_not_in_the_race"), 'error')
-        TriggerClientEvent('cw-racingapp:client:leaveRace', -1, nil)
+        TriggerClientEvent('cw-racingapp:client:leaveRace', src)
         leftRace(src)
     end
     if Config.UseResetTimer then updateTimer(raceId) end
@@ -1205,6 +1721,12 @@ RegisterNetEvent('cw-racingapp:server:startRace', function(raceId)
         if UseDebug then print('Could not find available race data', raceId) end
         return
     end
+    if not isRaceOrganizerSource(src, raceId) then
+        if src and src > 0 then
+            NotifyHandler(src, Lang("no_permission"), 'error')
+        end
+        return
+    end
     if AvailableRaces[AvailableKey].RaceData.Started then
         if UseDebug then print('Race was already started', raceId) end
         if src then NotifyHandler(src, Lang("race_already_started"), 'error') end
@@ -1225,9 +1747,38 @@ RegisterNetEvent('cw-racingapp:server:startRace', function(raceId)
     if Config.UseResetTimer then startTimer(raceId) end
 end)
 
+local function canManageTrackSource(src, trackId)
+    if not src or not trackId or not Tracks[trackId] then
+        if src then
+            NotifyHandler(src, Lang("no_track_found"), 'error')
+        end
+        return false
+    end
+
+    local citizenId = getCitizenId(src)
+    if citizenId and Tracks[trackId].Creator == citizenId then
+        return true
+    end
+
+    local raceUser = citizenId and RADB.getActiveRacerName(citizenId) or nil
+    if not raceUser then
+        NotifyHandler(src, Lang("error_no_user"), 'error')
+        return false
+    end
+
+    local auth = raceUser.auth
+    if Config.Permissions[auth] and Config.Permissions[auth].adminMenu then
+        return true
+    end
+
+    NotifyHandler(src, Lang("not_auth"), 'error')
+    return false
+end
+
 RegisterNetEvent('cw-racingapp:server:saveTrack', function(trackData)
     local src = source
     local citizenId = getCitizenId(src)
+    local activeRaceUser = citizenId and RADB.getActiveRacerName(citizenId)
     local trackId
     if trackData.TrackId ~= nil then
         trackId = trackData.TrackId
@@ -1243,16 +1794,37 @@ RegisterNetEvent('cw-racingapp:server:saveTrack', function(trackData)
     end
 
     if trackData.IsEdit then
-        print('Saving over previous track', trackData.TrackId)
+        if not canManageTrackSource(src, trackData.TrackId) then
+            return
+        end
+        if Config.Debug then print('Saving over previous track', trackData.TrackId) end
         RADB.setTrackCheckpoints(checkpoints, trackData.TrackId)
         Tracks[trackId].Checkpoints = checkpoints
     else
+        if not activeRaceUser then
+            NotifyHandler(src, Lang("error_no_user"), 'error')
+            return
+        end
+
+        local limitReached, _, maxTracks = isTrackLimitReached(citizenId)
+        if limitReached then
+            NotifyHandler(src, Lang("max_tracks") .. maxTracks, 'error')
+            return
+        end
+
+        if not IsPermissioned(activeRaceUser.racername, 'create') then
+            NotifyHandler(src, Lang("no_permission"), 'error')
+            return
+        end
+
+        trackData.RacerName = activeRaceUser.racername
+        trackData.RacerId = activeRaceUser.racerid
         Tracks[trackId] = {
             RaceName = trackData.RaceName,
             Checkpoints = checkpoints,
             Creator = citizenId,
-            CreatorName = trackData.RacerName,
-            RacerId = trackData.RacerId,
+            CreatorName = activeRaceUser.racername,
+            RacerId = activeRaceUser.racerid,
             TrackId = trackId,
             Started = false,
             Waiting = false,
@@ -1268,16 +1840,27 @@ RegisterNetEvent('cw-racingapp:server:saveTrack', function(trackData)
 end)
 
 RegisterNetEvent('cw-racingapp:server:deleteTrack', function(trackId)
+    if not canManageTrackSource(source, trackId) then
+        return
+    end
     RADB.deleteTrack(trackId)
     Tracks[trackId] = nil
 end)
 
 RegisterNetEvent('cw-racingapp:server:removeRecord', function(record)
+    if not record or not record.trackId or not canManageTrackSource(source, record.trackId) then
+        NotifyHandler(source, Lang("not_auth"), 'error')
+        return
+    end
+
     if UseDebug then print('Removing record', json.encode(record, { indent = true })) end
     RESDB.removeTrackRecord(record.id)
 end)
 
 RegisterNetEvent('cw-racingapp:server:clearLeaderboard', function(trackId)
+    if not canManageTrackSource(source, trackId) then
+        return
+    end
     RESDB.clearTrackRecords(trackId)
 end)
 
@@ -1285,7 +1868,8 @@ RegisterServerCallback('cw-racingapp:server:getRaceResults', function(source, am
     local limit = amount or 10
     local result = RESDB.getRecentRaces(limit)
     for i, track in ipairs(result) do
-        result[i].raceName = Tracks[track.trackId].RaceName
+        local existingTrack = Tracks[track.trackId]
+        result[i].raceName = existingTrack and existingTrack.RaceName or (track.raceName or ('Track #' .. tostring(track.trackId)))
     end
 
     for i, race in ipairs(CompletedRacesOneRacer) do
@@ -1410,6 +1994,10 @@ RegisterServerCallback('cw-racingapp:server:cancelRace', function(source, raceId
         print('Player is canceling race', src, raceId)
     end
     if not raceId or not Races[raceId] then return false end
+    if not isRaceOrganizerSource(src, raceId) then
+        NotifyHandler(src, Lang("no_permission"), 'error')
+        return false
+    end
 
     for _, racer in pairs(Races[raceId].Racers) do
         NotifyHandler(racer.RacerSource, Lang("race_canceled"),
@@ -1478,6 +2066,9 @@ end)
 
 RegisterNetEvent('cw-racingapp:server:setAccess', function(trackId, access)
     local src = source
+    if not canManageTrackSource(src, trackId) then
+        return
+    end
     if UseDebug then
         print('source ', src, 'has updated access for', trackId)
         print(json.encode(access))
@@ -1535,9 +2126,41 @@ local function addRacerName(citizenId, racerName, targetSource, auth, creatorCit
     end
 end
 
+local function canLookupPlayerRacerData(src, targetSource)
+    local normalizedTargetSource = tonumber(targetSource) or tonumber(src)
+    if normalizedTargetSource == tonumber(src) then
+        return true
+    end
+
+    local srcCitizenId = getCitizenId(src)
+    if not srcCitizenId then
+        NotifyHandler(src, Lang("could_not_find_person"), 'error')
+        return false
+    end
+
+    local raceUser = RADB.getActiveRacerName(srcCitizenId)
+    if not raceUser then
+        NotifyHandler(src, Lang("not_auth"), 'error')
+        return false
+    end
+
+    local permissions = Config.Permissions[raceUser.auth]
+    if permissions and (permissions.control or permissions.controlAll) then
+        return true
+    end
+
+    NotifyHandler(src, Lang("not_auth"), 'error')
+    return false
+end
+
 RegisterServerCallback('cw-racingapp:server:getAmountOfTracks', function(source, citizenId)
     if Config.UseNameValidation then
-        local tracks = RADB.getTracksByCitizenId(citizenId)
+        local sourceCitizenId = getCitizenId(source)
+        if not sourceCitizenId then
+            return 0
+        end
+
+        local tracks = RADB.getTracksByCitizenId(sourceCitizenId)
         return #tracks
     else
         return 0
@@ -1545,12 +2168,21 @@ RegisterServerCallback('cw-racingapp:server:getAmountOfTracks', function(source,
 end)
 
 RegisterServerCallback('cw-racingapp:server:nameIsAvailable', function(source, racerName, serverId)
+    local playerSource = tonumber(serverId) or source
+    if not canLookupPlayerRacerData(source, playerSource) then
+        return false
+    end
+
     if UseDebug then
         print('checking availability for',
-            json.encode({ racerName = racerName, sererId = serverId }, { indent = true }))
+            json.encode({ racerName = racerName, sererId = playerSource }, { indent = true }))
     end
     if Config.UseNameValidation then
-        local citizenId = getCitizenId(serverId)
+        local citizenId = getCitizenId(playerSource)
+        if not citizenId then
+            return false
+        end
+
         if nameIsValid(racerName, citizenId) then
             return true
         else
@@ -1570,11 +2202,18 @@ local function getActiveRacerName(raceUsers)
 end
 
 RegisterServerCallback('cw-racingapp:server:getRacerNamesByPlayer', function(source, serverId)
-    local playerSource = serverId or source
+    local playerSource = tonumber(serverId) or source
+    if not canLookupPlayerRacerData(source, playerSource) then
+        return {}
+    end
 
     if UseDebug then print('Getting racer names for serverid', playerSource) end
 
     local citizenId = getCitizenId(playerSource)
+    if not citizenId then
+        return {}
+    end
+
     if UseDebug then print('Racer citizenid', citizenId) end
 
     local result = RADB.getRaceUsersBelongingToCitizenId(citizenId)
@@ -1588,6 +2227,17 @@ RegisterServerCallback('cw-racingapp:server:getRacerNamesByPlayer', function(sou
 end)
 
 RegisterServerCallback('cw-racingapp:server:curateTrack', function(source, trackId, curated)
+    local raceUser = RADB.getActiveRacerName(getCitizenId(source))
+    if not raceUser then
+        NotifyHandler(source, Lang("error_no_user"), 'error')
+        return false
+    end
+
+    if not (Config.Permissions[raceUser.auth] and Config.Permissions[raceUser.auth].curateTracks) then
+        NotifyHandler(source, Lang("not_auth"), 'error')
+        return false
+    end
+
     local res = RADB.setCurationForTrack(curated, trackId)
     local status = 'curated'
     if curated == 0 then status = 'NOT curated' end
@@ -1621,7 +2271,103 @@ local function generateRacerId()
     return racerId
 end
 
+local function purchaseConfigMatches(clientPurchaseType, trustedPurchaseType)
+    if type(clientPurchaseType) ~= 'table' or type(trustedPurchaseType) ~= 'table' then
+        return false
+    end
+
+    if clientPurchaseType.moneyType ~= trustedPurchaseType.moneyType then
+        return false
+    end
+
+    if type(clientPurchaseType.racingUserCosts) ~= 'table' or type(trustedPurchaseType.racingUserCosts) ~= 'table' then
+        return false
+    end
+
+    for authName, _ in pairs(Config.Permissions) do
+        if clientPurchaseType.racingUserCosts[authName] ~= trustedPurchaseType.racingUserCosts[authName] then
+            return false
+        end
+    end
+
+    return true
+end
+
+local function resolveTrustedCreatePurchaseType(clientPurchaseType)
+    if Config.Trader.active and purchaseConfigMatches(clientPurchaseType, Config.Trader) then
+        return Config.Trader
+    end
+
+    if purchaseConfigMatches(clientPurchaseType, Config.Laptop) then
+        return Config.Laptop
+    end
+
+    return nil
+end
+
+local function canSourceCreateRacingName(src, requestedType, targetSource)
+    if not Config.Permissions[requestedType] then
+        NotifyHandler(src, Lang("bad_input"), 'error')
+        return false
+    end
+
+    local srcCitizenId = getCitizenId(src)
+    if not srcCitizenId then
+        NotifyHandler(src, Lang("could_not_find_person"), 'error')
+        return false
+    end
+
+    local normalizedTargetSource = tonumber(targetSource)
+    local isSelfTarget = normalizedTargetSource == tonumber(src)
+    local activeRaceUser = RADB.getActiveRacerName(srcCitizenId)
+
+    if activeRaceUser then
+        local auth = activeRaceUser.auth
+        if Config.Permissions[auth] and Config.Permissions[auth].controlAll then
+            return true
+        end
+
+        if requestedType == 'racer' and Config.AllowRacerCreationForAnyone and isSelfTarget then
+            return true
+        end
+
+        if auth == 'master' and (requestedType == 'creator' or requestedType == 'racer') then
+            return true
+        end
+
+        NotifyHandler(src, Lang("not_auth"), 'error')
+        return false
+    end
+
+    if not isSelfTarget then
+        NotifyHandler(src, Lang("not_auth"), 'error')
+        return false
+    end
+
+    if IsFirstUser then
+        if requestedType == 'god' then
+            return true
+        end
+
+        NotifyHandler(src, Lang("not_auth"), 'error')
+        return false
+    end
+
+    if Config.AllowAnyoneToCreateUserInApp and requestedType == Config.BasePermission then
+        return true
+    end
+
+    NotifyHandler(src, Lang("not_auth"), 'error')
+    return false
+end
+
 local function createRacingName(source, citizenid, racerName, type, purchaseType, targetSource, creatorName)
+    local trustedPurchaseType = resolveTrustedCreatePurchaseType(purchaseType)
+    if not trustedPurchaseType then
+        NotifyHandler(source, Lang("bad_input"), 'error')
+        return false
+    end
+
     local racerId = generateRacerId()
     if UseDebug then
         print('Creating a racing user. Input:')
@@ -1629,18 +2375,18 @@ local function createRacingName(source, citizenid, racerName, type, purchaseType
         print('racerName', racerName)
         print('type', type)
         print('racerId', racerId)
-        print('purchaseType', json.encode(purchaseType, { indent = true }))
+        print('purchaseType', json.encode(trustedPurchaseType, { indent = true }))
     end
 
     local cost = 1000
-    if purchaseType and purchaseType.racingUserCosts and purchaseType.racingUserCosts[type] then
-        cost = purchaseType.racingUserCosts[type]
+    if trustedPurchaseType.racingUserCosts and trustedPurchaseType.racingUserCosts[type] then
+        cost = trustedPurchaseType.racingUserCosts[type]
     else
         NotifyHandler(source,
             'The user type you entered does not exist, defaulting to $1000', 'error')
     end
 
-    if not handleRemoveMoney(source, purchaseType.moneyType, cost, creatorName) then return false end
+    if not handleRemoveMoney(source, trustedPurchaseType.moneyType, cost, creatorName) then return false end
 
 
     local creatorCitizenId = 'unknown'
@@ -1649,8 +2395,18 @@ local function createRacingName(source, citizenid, racerName, type, purchaseType
     return true
 end
 
-local function getRacersCreatedByUser(src, citizenId, type)
-    if Config.Permissions[type] and Config.Permissions[type].controlAll then
+local function getRacersCreatedByUser(src)
+    local citizenId = getCitizenId(src)
+    if not citizenId then
+        return {}
+    end
+
+    local raceUser = RADB.getActiveRacerName(citizenId)
+    if not raceUser then
+        return {}
+    end
+
+    if Config.Permissions[raceUser.auth] and Config.Permissions[raceUser.auth].controlAll then
         if UseDebug then print('Fetching racers for a god') end
         return RADB.getAllRaceUsers()
     end
@@ -1658,10 +2414,28 @@ local function getRacersCreatedByUser(src, citizenId, type)
     return RADB.getRaceUsersBelongingToCitizenId(citizenId)
 end
 
-RegisterServerCallback('cw-racingapp:server:getRacersCreatedByUser', function(source, citizenid, type)
-    if UseDebug then print('Fetching all racers created by ', citizenid) end
-    local result = getRacersCreatedByUser(source, citizenid, type)
-    if UseDebug then print('result from fetching racers created by user', citizenid, json.encode(result)) end
+local function sourceOwnsRacerName(src, racerName)
+    if type(racerName) ~= 'string' or racerName == '' then
+        return false
+    end
+
+    local citizenId = getCitizenId(src)
+    if not citizenId then
+        return false
+    end
+
+    local raceUser = RADB.getRaceUserByName(racerName)
+    if not raceUser then
+        return false
+    end
+
+    return raceUser.citizenid == citizenId
+end
+
+RegisterServerCallback('cw-racingapp:server:getRacersCreatedByUser', function(source)
+    if UseDebug then print('Fetching racers for source', source) end
+    local result = getRacersCreatedByUser(source)
+    if UseDebug then print('result from fetching racers created by source', source, json.encode(result)) end
     return result
 end)
 
@@ -1678,6 +2452,9 @@ RegisterServerCallback('cw-racingapp:server:updateTrackMetadata', function(sourc
     if not trackId then
         return false
     end
+    if not canManageTrackSource(source, trackId) then
+        return false
+    end
     if UseDebug then print('Updating track', trackId, ' metadata with:', json.encode(metadata, { indent = true })) end
     if RADB.updateTrackMetadata(trackId, metadata) then
         Tracks[trackId].Metadata = metadata
@@ -1686,11 +2463,34 @@ RegisterServerCallback('cw-racingapp:server:updateTrackMetadata', function(sourc
     return false
 end)
 
+local function srcHasUserAccess(src, access)
+    local raceUser = RADB.getActiveRacerName(getCitizenId(src))
+    if not raceUser then
+        NotifyHandler(src, Lang("error_no_user"), 'error')
+        return false
+    end
+    local auth = raceUser.auth
+
+    local hasAuth = Config.Permissions[auth][access]
+
+    if not hasAuth then
+        NotifyHandler(src, Lang("not_auth"), 'error')
+        return false
+    end
+    return true
+end
+
 RegisterNetEvent('cw-racingapp:server:removeRacerName', function(racerName)
+    if not srcHasUserAccess(source, 'controlAll') then return end
+
     if UseDebug then print('removing racer with name', racerName) end
     if UseDebug then print('removed by source', source, getCitizenId(source)) end
 
     local res = RADB.getRaceUserByName(racerName)
+    if not res then
+        NotifyHandler(source, 'Race Name Not Found', 'error')
+        return
+    end
 
     RADB.removeRaceUserByName(racerName)
     Wait(1000)
@@ -1724,6 +2524,8 @@ local function setRevokedRacerName(src, racerName, revoked)
 end
 
 RegisterNetEvent('cw-racingapp:server:setRevokedRacenameStatus', function(racername, revoked)
+    if not srcHasUserAccess(source, 'controlAll') then return end
+
     if UseDebug then print('revoking racename', racername, revoked) end
     setRevokedRacerName(source, racername, revoked)
 end)
@@ -1731,28 +2533,43 @@ end)
 
 RegisterNetEvent('cw-racingapp:server:updateRacerCrypto', function(racerName)
     local src = source
+    if not sourceOwnsRacerName(src, racerName) then
+        NotifyHandler(src, Lang("not_auth"), 'error')
+        return
+    end
+
     local racingcrypto = RacingCrypto.getRacerCrypto(racerName)
     TriggerClientEvent('cw-racingapp:client:updateUserData', src, 'crypto', racingcrypto)
 end)
 
 
 RegisterNetEvent('cw-racingapp:server:createRacerName', function(playerId, racerName, type, purchaseType, creatorName)
+    local src = source
     if UseDebug then
         print(
             'Creating a user',
-            json.encode({ playerId = playerId, racerName = racerName, type = type, purchaseType = purchaseType })
+            json.encode({ src = src, playerId = playerId, racerName = racerName, type = type, purchaseType = purchaseType })
         )
     end
+
+    if not canSourceCreateRacingName(src, type, playerId) then
+        return
+    end
+
     local citizenId = getCitizenId(tonumber(playerId))
     if citizenId then
-        createRacingName(source, citizenId, racerName, type, purchaseType, playerId, creatorName)
+        createRacingName(src, citizenId, racerName, type, purchaseType, playerId, creatorName)
     else
-        NotifyHandler(source, Lang("could_not_find_person"), "error")
+        NotifyHandler(src, Lang("could_not_find_person"), "error")
     end
 end)
 
 RegisterServerCallback('cw-racingapp:server:purchaseCrypto', function(source, racerName, cryptoAmount)
     local src = source
+    if not sourceOwnsRacerName(src, racerName) then
+        return 'NOT_AUTH'
+    end
+
     local moneyToPay = math.floor((1.0 * cryptoAmount) / Config.Options.conversionRate)
     if UseDebug then
         print('Buying Crypto')
@@ -1768,6 +2585,10 @@ end)
 
 RegisterServerCallback('cw-racingapp:server:sellCrypto', function(source, racerName, cryptoAmount)
     local src = source
+    if not sourceOwnsRacerName(src, racerName) then
+        return 'NOT_AUTH'
+    end
+
     local money = (1.0 * cryptoAmount) / Config.Options.conversionRate
     local afterFee = math.floor(money - money * Config.Options.sellCharge)
     if UseDebug then
@@ -1785,6 +2606,10 @@ end)
 
 RegisterServerCallback('cw-racingapp:server:transferCrypto', function(source, racerName, cryptoAmount, recipientName)
     local src = source
+    if not sourceOwnsRacerName(src, racerName) then
+        return 'NOT_AUTH'
+    end
+
     local recipient = RADB.getRaceUserByName(recipientName)
     if UseDebug then print('Recipient data', json.encode(recipient, { indent = true })) end
     if not recipient then return 'USER_DOES_NOT_EXIST' end
@@ -1804,23 +2629,6 @@ RegisterServerCallback('cw-racingapp:server:transferCrypto', function(source, ra
     end
     return 'NOT_ENOUGH'
 end)
-
-local function srcHasUserAccess(src, access)
-    local raceUser = RADB.getActiveRacerName(getCitizenId(src))
-    if not raceUser then
-        NotifyHandler(src, Lang("error_no_user"), 'error')
-        return false
-    end
-    local auth = raceUser.auth
-
-    local hasAuth = Config.Permissions[auth][access]
-
-    if not hasAuth then
-        NotifyHandler(src, Lang("not_auth"), 'error')
-        return false
-    end
-    return true
-end
 
 RegisterServerCallback('cw-racingapp:server:toggleAutoHost', function(source)
     if not srcHasUserAccess(source, 'handleAutoHost') then return end
@@ -2009,94 +2817,105 @@ if Config.EnableCommands then
         print(json.encode(RaceResults, { indent = true }))
     end, true)
     
-    local function migrateRacerIdsToTables()
-        print('[Racing] Starting racerId migration...')
-        -- Get all racer names with their IDs
-        local racerNames = MySQL.Sync.fetchAll('SELECT racername, racerid FROM racer_names', {})
-        if not racerNames or #racerNames == 0 then
-            print('[Racing] No racer names found to migrate')
-            return
-        end
-        -- Build a lookup table for fast access
-        local racerIdLookup = {}
-        for _, racer in ipairs(racerNames) do
-            if racer.racername and racer.racerid then
-                racerIdLookup[racer.racername] = racer.racerid
-            end
-        end
-        local updatedTracks = 0
-        local updatedTimes = 0
-        local updatedCrews = 0
-        -- 1. Update race_tracks table
-        print('[Racing] Updating race_tracks...')
-        local tracks = MySQL.Sync.fetchAll(
-        'SELECT id, creatorname, racerid FROM race_tracks WHERE racerid = "" OR racerid IS NULL', {})
-        for _, track in ipairs(tracks) do
-            local racerId = racerIdLookup[track.creatorname]
-            if racerId then
-                MySQL.query('UPDATE race_tracks SET racerid = ? WHERE id = ?', { racerId, track.id })
-                updatedTracks = updatedTracks + 1
-            else
-                print(('[Racing] Warning: No racerId found for track creator: %s'):format(track.creatorname))
-            end
-        end
-        -- 2. Update track_times table
-        print('[Racing] Updating track_times...')
-        local times = MySQL.Sync.fetchAll(
-        'SELECT id, racerName, racerid FROM track_times WHERE racerid = "" OR racerid IS NULL', {})
-        for _, time in ipairs(times) do
-            local racerId = racerIdLookup[time.racerName]
-            if racerId then
-                MySQL.query('UPDATE track_times SET racerid = ? WHERE id = ?', { racerId, time.id })
-                updatedTimes = updatedTimes + 1
-            else
-                print(('[Racing] Warning: No racerId found for racer: %s'):format(time.racerName))
-            end
-        end
-        -- 3. Update racing_crews table
-        print('[Racing] Updating racing_crews...')
-        local crews = MySQL.Sync.fetchAll(
-        'SELECT id, founder_name, founder_racerid FROM racing_crews WHERE founder_racerid = "" OR founder_racerid IS NULL',
-            {})
-        for _, crew in ipairs(crews) do
-            local racerId = racerIdLookup[crew.founder_name]
-            if racerId then
-                MySQL.query('UPDATE racing_crews SET founder_racerid = ? WHERE id = ?', { racerId, crew.id })
-                updatedCrews = updatedCrews + 1
-            else
-                print(('[Racing] Warning: No racerId found for crew founder: %s'):format(crew.founder_name))
-            end
-        end
-        print(('[Racing] Migration complete! Updated %d tracks, %d times, %d crews'):format(updatedTracks, updatedTimes,
-            updatedCrews))
-    end
-    RegisterCommand('migrateracerids', function(source, args, rawCommand)
-        if source ~= 0 then
-            NotifyHandler(source, "This command can only be run from the server console.", "error")
-            return
-        end                                                                                                                            -- Only allow from server console
-    end, true)
-
-
-    RegisterRacingAppCommand('updateDatabaseWithRacerIds', 'Update database with racer IDs for all users',
-        {}, true, function(source, args)
-            if source ~= 0 then
-                NotifyHandler(source, "This command can only be run from the server console.", "error")
-                return
-            end                                                                                                                        -- Only allow from server console
-            local allRacers = RADB.getAllRaceUsers()
-            for _, racer in pairs(allRacers) do
-                if not racer.racerid or racer.racerid == '' then
-                    if racer.racername == nil then
-                        print('Racer has no name! citizenid:', racer.citizenid)
-                    else
-                        local newRacerId = generateRacerId()
-                        print('Updating racer', racer.racername, 'with new racerId', newRacerId)
-                        RADB.updateRacer(racer.racername, "racerid", newRacerId)
-                    end
-                end
-            end
-            print('Racer ID update complete. Starting database migration...')
-            migrateRacerIdsToTables()
-        end, true)
+    -- RegisterRacingAppCommand('updateDatabaseWithRacerIds', 'Update database with racer IDs for all users',
+    --     {}, true, function(source, args)
+    --         if source ~= 0 then
+    --             NotifyHandler(source, "This command can only be run from the server console.", "error")
+    --             return
+    --         end                                                                                                                        -- Only allow from server console
+    
+    --         local allRacers = RADB.getAllRaceUsers()
+    --         for _, racer in pairs(allRacers) do
+    --             if not racer.racerid or racer.racerid == '' then
+    --                 if racer.racername == nil then
+    --                     print('Racer has no name! citizenid:', racer.citizenid)
+    --                 else
+    --                     local newRacerId = generateRacerId()
+    --                     print('Updating racer', racer.racername, 'with new racerId', newRacerId)
+    --                     RADB.updateRacer(racer.racername, "racerid", newRacerId)
+    --                 end
+    --             end
+    --         end
+    --     end, true)
 end
+
+-- local function migrateRacerIdsToTables()
+--     print('[Racing] Starting racerId migration...')
+
+--     -- Get all racer names with their IDs
+--     local racerNames = MySQL.Sync.fetchAll('SELECT racername, racerid FROM racer_names', {})
+
+--     if not racerNames or #racerNames == 0 then
+--         print('[Racing] No racer names found to migrate')
+--         return
+--     end
+
+--     -- Build a lookup table for fast access
+--     local racerIdLookup = {}
+--     for _, racer in ipairs(racerNames) do
+--         if racer.racername and racer.racerid then
+--             racerIdLookup[racer.racername] = racer.racerid
+--         end
+--     end
+
+--     local updatedTracks = 0
+--     local updatedTimes = 0
+--     local updatedCrews = 0
+
+--     -- 1. Update race_tracks table
+--     print('[Racing] Updating race_tracks...')
+--     local tracks = MySQL.Sync.fetchAll(
+--     'SELECT id, creatorname, racerid FROM race_tracks WHERE racerid = "" OR racerid IS NULL', {})
+
+--     for _, track in ipairs(tracks) do
+--         local racerId = racerIdLookup[track.creatorname]
+--         if racerId then
+--             MySQL.query('UPDATE race_tracks SET racerid = ? WHERE id = ?', { racerId, track.id })
+--             updatedTracks = updatedTracks + 1
+--         else
+--             print(('[Racing] Warning: No racerId found for track creator: %s'):format(track.creatorname))
+--         end
+--     end
+
+--     -- 2. Update track_times table
+--     print('[Racing] Updating track_times...')
+--     local times = MySQL.Sync.fetchAll(
+--     'SELECT id, racerName, racerid FROM track_times WHERE racerid = "" OR racerid IS NULL', {})
+
+--     for _, time in ipairs(times) do
+--         local racerId = racerIdLookup[time.racerName]
+--         if racerId then
+--             MySQL.query('UPDATE track_times SET racerid = ? WHERE id = ?', { racerId, time.id })
+--             updatedTimes = updatedTimes + 1
+--         else
+--             print(('[Racing] Warning: No racerId found for racer: %s'):format(time.racerName))
+--         end
+--     end
+
+--     -- 3. Update racing_crews table
+--     print('[Racing] Updating racing_crews...')
+--     local crews = MySQL.Sync.fetchAll(
+--     'SELECT id, founder_name, founder_racerid FROM racing_crews WHERE founder_racerid = "" OR founder_racerid IS NULL',
+--         {})
+
+--     for _, crew in ipairs(crews) do
+--         local racerId = racerIdLookup[crew.founder_name]
+--         if racerId then
+--             MySQL.query('UPDATE racing_crews SET founder_racerid = ? WHERE id = ?', { racerId, crew.id })
+--             updatedCrews = updatedCrews + 1
+--         else
+--             print(('[Racing] Warning: No racerId found for crew founder: %s'):format(crew.founder_name))
+--         end
+--     end
+
+--     print(('[Racing] Migration complete! Updated %d tracks, %d times, %d crews'):format(updatedTracks, updatedTimes,
+--         updatedCrews))
+-- end
+-- RegisterCommand('migrateracerids', function(source, args, rawCommand)
+--     if source ~= 0 then
+--         NotifyHandler(source, "This command can only be run from the server console.", "error")
+--         return
+--     end                                                                                                                            -- Only allow from server console
+
+--     migrateRacerIdsToTables()
+-- end, true)
